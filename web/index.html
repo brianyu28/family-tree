@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Family Tree</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="group file">
+      <strong class="brand">Family Tree</strong>
+      <select id="file-select" title="Load an example from examples/"></select>
+      <button id="open-btn" title="Open a .yaml file (or drop one anywhere)">Open…</button>
+      <input type="file" id="file-input" accept=".yaml,.yml,text/yaml" hidden />
+      <button id="new-btn" title="Start a new, empty family">New</button>
+    </div>
+
+    <div class="group search-wrap">
+      <input id="search" type="search" placeholder="Find a person…" autocomplete="off" spellcheck="false" />
+      <kbd class="hint">/</kbd>
+    </div>
+
+    <div class="group degrees">
+      <span class="label">Show</span>
+      <div class="seg" id="deg-seg" role="radiogroup" aria-label="Degrees from focus"></div>
+      <span class="label">degrees from</span>
+      <button id="focus-chip" class="chip focus-chip" title="Focus person — double-click any box to change"></button>
+      <details class="opts">
+        <summary title="View options">Options</summary>
+        <div class="opts-pop">
+          <label><input type="checkbox" id="opt-partner" /> Partners count as a degree</label>
+          <label><input type="checkbox" id="opt-skipexp" checked /> Respect <code>config.skipExpansion</code></label>
+          <label><input type="checkbox" id="opt-badges" checked /> Badges for hidden relatives</label>
+        </div>
+      </details>
+    </div>
+
+    <div class="group actions">
+      <button id="undo-btn" title="Undo (⌘Z)" aria-label="Undo">↶</button>
+      <button id="redo-btn" title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
+      <button id="fit-btn" title="Fit tree to view (0)">Fit</button>
+      <button id="export-btn" class="primary" title="Download the tree as YAML">Export YAML</button>
+      <button id="side-btn" title="Toggle side panel" aria-label="Toggle side panel">☰</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="stage">
+      <svg id="svg" role="img" aria-label="Family tree diagram"></svg>
+      <div id="banner" hidden></div>
+      <div id="empty" hidden>
+        <p>Nobody to show.</p>
+        <p class="muted">Everyone around the focus person is hidden, or the file is empty.</p>
+      </div>
+      <div class="legend">
+        <span><svg width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" class="lg-line" /></svg> partners</span>
+        <span><svg width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" class="lg-line dashed" /></svg> former</span>
+        <span><span class="lg-badge">+2</span> hidden relatives</span>
+        <span class="muted">click: select · double-click: focus</span>
+      </div>
+      <div id="toast" role="status" aria-live="polite"></div>
+    </section>
+
+    <aside id="side">
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="person" class="active">Person</button>
+        <button role="tab" data-tab="relate">Relationship</button>
+        <button role="tab" data-tab="outline">Outline</button>
+        <button role="tab" data-tab="yaml">YAML</button>
+      </nav>
+      <div class="pane" id="pane-person"></div>
+      <div class="pane" id="pane-relate" hidden>
+        <p class="muted small">With this tab open, click a box to set <b>B</b>; shift-click to set <b>A</b>.</p>
+        <label class="field"><span>A</span><input id="rel-a" placeholder="Search…" autocomplete="off" /></label>
+        <div class="swap-row"><button id="rel-swap" title="Swap A and B">⇅ swap</button></div>
+        <label class="field"><span>B</span><input id="rel-b" placeholder="Search…" autocomplete="off" /></label>
+        <div id="rel-out"></div>
+      </div>
+      <div class="pane" id="pane-outline" hidden>
+        <div class="outline-bar">
+          <button id="ol-expand">Expand all</button>
+          <button id="ol-collapse">Collapse all</button>
+          <button id="ol-showall">Show everyone</button>
+        </div>
+        <div id="ol-status" class="small muted"></div>
+        <p class="small muted">Unchecking someone hides them and everyone listed under them. ⌥-click to toggle just one person.</p>
+        <div id="outline"></div>
+      </div>
+      <div class="pane" id="pane-yaml" hidden>
+        <div class="outline-bar">
+          <button id="yaml-apply" class="primary" disabled>Apply edits</button>
+          <button id="yaml-revert" disabled>Revert</button>
+          <button id="yaml-copy">Copy</button>
+        </div>
+        <div id="yaml-status" class="small"></div>
+        <textarea id="yaml-text" spellcheck="false" aria-label="YAML source"></textarea>
+      </div>
+    </aside>
+  </main>
+
+  <div id="dropzone" hidden><div>Drop a family .yaml file</div></div>
+  <ul id="picker-pop" class="dropdown" hidden></ul>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

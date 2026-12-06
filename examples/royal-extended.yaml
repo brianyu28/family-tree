@@ -1,0 +1,445 @@
+# A superset of example.yaml reaching back to Queen Victoria and Christian IX
+# of Denmark. Elizabeth II and Philip were both third cousins (via Victoria)
+# and second cousins once removed (via Christian IX), which makes this a good
+# test for relationship naming. Also includes in-laws, step- and
+# half-siblings.
+people:
+  QueenVictoria:
+    name: Queen Victoria
+    secondaryName: 1819–1901
+  PrinceAlbert:
+    name: Prince Albert
+    secondaryName: 1819–1861
+  EdwardVII:
+    name: King Edward VII
+    secondaryName: 1841–1910
+  AlexandraOfDenmark:
+    name: Alexandra of Denmark
+    secondaryName: 1844–1925
+  PrincessAlice:
+    name: Princess Alice
+    secondaryName: 1843–1878
+  LouisIVHesse:
+    name: Louis IV, Grand Duke of Hesse
+  VictoriaOfHesse:
+    name: Princess Victoria of Hesse
+  LouisOfBattenberg:
+    name: Prince Louis of Battenberg
+  AlixOfHesse:
+    name: Alexandra Feodorovna
+    secondaryName: Alix of Hesse
+
+  ChristianIX:
+    name: Christian IX of Denmark
+    secondaryName: 1818–1906
+  LouiseOfHesseKassel:
+    name: Louise of Hesse-Kassel
+  FrederickVIII:
+    name: Frederick VIII of Denmark
+  GeorgeIOfGreece:
+    name: George I of Greece
+  OlgaConstantinovna:
+    name: Olga Constantinovna of Russia
+  Dagmar:
+    name: Maria Feodorovna
+    secondaryName: Dagmar of Denmark
+  AlexanderIII:
+    name: Alexander III of Russia
+  NicholasII:
+    name: Nicholas II of Russia
+  Anastasia:
+    name: Grand Duchess Anastasia
+  Alexei:
+    name: Tsarevich Alexei
+
+  AndrewOfGreece:
+    name: Prince Andrew of Greece and Denmark
+  AliceOfBattenberg:
+    name: Princess Alice of Battenberg
+  SophieOfGreece:
+    name: Princess Sophie of Greece and Denmark
+
+  GeorgeV:
+    name: King George V
+    secondaryName: 1865–1936
+  MaryOfTeck:
+    name: Mary of Teck
+  EdwardVIII:
+    name: King Edward VIII
+  WallisSimpson:
+    name: Wallis Simpson
+  GeorgeVI:
+    name: King George VI
+    secondaryName: 1895–1952
+  ElizabethBowesLyon:
+    name: Queen Elizabeth The Queen Mother
+  MaryPrincessRoyal:
+    name: Mary, Princess Royal
+  PrinceGeorgeDukeOfKent:
+    name: Prince George, Duke of Kent
+
+  ElizabethII:
+    name: Queen Elizabeth II
+  Philip:
+    name: Prince Philip
+  PrincessMargaret:
+    name: Princess Margaret
+  AntonyArmstrongJones:
+    name: Antony Armstrong-Jones
+  DavidArmstrongJones:
+    name: David Armstrong-Jones
+    secondaryName: 2nd Earl of Snowdon
+  SarahChatto:
+    name: Lady Sarah Chatto
+
+  CharlesIII:
+    name: King Charles III
+  DianaSpencer:
+    name: Diana, Princess of Wales
+  JohnSpencer:
+    name: John Spencer, 8th Earl Spencer
+  FrancesShandKydd:
+    name: Frances Shand Kydd
+  CharlesSpencer:
+    name: Charles Spencer, 9th Earl Spencer
+  Camilla:
+    name: Queen Camilla
+  AndrewParkerBowles:
+    name: Andrew Parker Bowles
+  TomParkerBowles:
+    name: Tom Parker Bowles
+  LauraLopes:
+    name: Laura Lopes
+  Anne:
+    name: Anne, Princess Royal
+  MarkPhillips:
+    name: Mark Phillips
+  SandyPflueger:
+    name: Sandy Pflueger
+  StephaniePhillips:
+    name: Stephanie Phillips
+  TimothyLaurence:
+    name: Timothy Laurence
+  AndrewMountbattenWindsor:
+    name: Andrew Mountbatten-Windsor
+  SarahFerguson:
+    name: Sarah Ferguson
+  Edward:
+    name: Prince Edward
+  Sophie:
+    name: Sophie, Duchess of Edinburgh
+
+  William:
+    name: Prince William
+  Catherine:
+    name: Catherine, Princess of Wales
+  MichaelMiddleton:
+    name: Michael Middleton
+  CaroleMiddleton:
+    name: Carole Middleton
+  PippaMiddleton:
+    name: Pippa Middleton
+  JamesMiddleton:
+    name: James Middleton
+  Harry:
+    name: Prince Harry
+  Meghan:
+    name: Meghan, Duchess of Sussex
+  ThomasMarkle:
+    name: Thomas Markle
+  DoriaRagland:
+    name: Doria Ragland
+  RoslynLoveless:
+    name: Roslyn Loveless
+  SamanthaMarkle:
+    name: Samantha Markle
+  ThomasMarkleJr:
+    name: Thomas Markle Jr.
+
+  PeterPhillips:
+    name: Peter Phillips
+  AutumnPhillips:
+    name: Autumn Phillips
+  ZaraTindall:
+    name: Zara Tindall
+  MikeTindall:
+    name: Mike Tindall
+
+  Beatrice:
+    name: Princess Beatrice
+  EdoardoMapelliMozzi:
+    name: Edoardo Mapelli Mozzi
+  Eugenie:
+    name: Princess Eugenie
+  JackBrooksbank:
+    name: Jack Brooksbank
+
+  LouiseWindsor:
+    name: Lady Louise Windsor
+  James:
+    name: James, Earl of Wessex
+
+  George:
+    name: Prince George
+  Charlotte:
+    name: Princess Charlotte
+  Louis:
+    name: Prince Louis
+  Archie:
+    name: Prince Archie
+  Lilibet:
+    name: Princess Lilibet
+
+  SavannahPhillips:
+    name: Savannah Phillips
+  IslaPhillips:
+    name: Isla Phillips
+  MiaTindall:
+    name: Mia Tindall
+  LenaTindall:
+    name: Lena Tindall
+  LucasTindall:
+    name: Lucas Tindall
+
+  SiennaMapelliMozzi:
+    name: Sienna Mapelli Mozzi
+  AthenaMapelliMozzi:
+    name: Athena Mapelli Mozzi
+  AugustBrooksbank:
+    name: August Brooksbank
+  ErnestBrooksbank:
+    name: Ernest Brooksbank
+
+relationships:
+  - partners:
+      - QueenVictoria
+      - PrinceAlbert
+    children:
+      - EdwardVII
+      - PrincessAlice
+
+  - partners:
+      - ChristianIX
+      - LouiseOfHesseKassel
+    children:
+      - FrederickVIII
+      - AlexandraOfDenmark
+      - GeorgeIOfGreece
+      - Dagmar
+
+  - partners:
+      - EdwardVII
+      - AlexandraOfDenmark
+    children:
+      - GeorgeV
+
+  - partners:
+      - PrincessAlice
+      - LouisIVHesse
+    children:
+      - VictoriaOfHesse
+      - AlixOfHesse
+
+  - partners:
+      - Dagmar
+      - AlexanderIII
+    children:
+      - NicholasII
+
+  - partners:
+      - NicholasII
+      - AlixOfHesse
+    children:
+      - Anastasia
+      - Alexei
+
+  - partners:
+      - GeorgeIOfGreece
+      - OlgaConstantinovna
+    children:
+      - AndrewOfGreece
+
+  - partners:
+      - VictoriaOfHesse
+      - LouisOfBattenberg
+    children:
+      - AliceOfBattenberg
+
+  - partners:
+      - AndrewOfGreece
+      - AliceOfBattenberg
+    children:
+      - SophieOfGreece
+      - Philip
+
+  - partners:
+      - GeorgeV
+      - MaryOfTeck
+    children:
+      - EdwardVIII
+      - GeorgeVI
+      - MaryPrincessRoyal
+      - PrinceGeorgeDukeOfKent
+
+  - partners:
+      - EdwardVIII
+      - WallisSimpson
+
+  - partners:
+      - GeorgeVI
+      - ElizabethBowesLyon
+    children:
+      - ElizabethII
+      - PrincessMargaret
+
+  - partners:
+      - PrincessMargaret
+      - AntonyArmstrongJones
+    current: false
+    children:
+      - DavidArmstrongJones
+      - SarahChatto
+
+  - partners:
+      - ElizabethII
+      - Philip
+    children:
+      - CharlesIII
+      - Anne
+      - AndrewMountbattenWindsor
+      - Edward
+
+  - partners:
+      - JohnSpencer
+      - FrancesShandKydd
+    current: false
+    children:
+      - DianaSpencer
+      - CharlesSpencer
+
+  - partners:
+      - CharlesIII
+      - DianaSpencer
+    current: false
+    children:
+      - William
+      - Harry
+
+  - partners:
+      - Camilla
+      - AndrewParkerBowles
+    current: false
+    children:
+      - TomParkerBowles
+      - LauraLopes
+
+  - partners:
+      - CharlesIII
+      - Camilla
+
+  - partners:
+      - MichaelMiddleton
+      - CaroleMiddleton
+    children:
+      - Catherine
+      - PippaMiddleton
+      - JamesMiddleton
+
+  - partners:
+      - William
+      - Catherine
+    children:
+      - George
+      - Charlotte
+      - Louis
+
+  - partners:
+      - ThomasMarkle
+      - RoslynLoveless
+    current: false
+    children:
+      - SamanthaMarkle
+      - ThomasMarkleJr
+
+  - partners:
+      - ThomasMarkle
+      - DoriaRagland
+    current: false
+    children:
+      - Meghan
+
+  - partners:
+      - Harry
+      - Meghan
+    children:
+      - Archie
+      - Lilibet
+
+  - partners:
+      - Anne
+      - MarkPhillips
+    current: false
+    children:
+      - PeterPhillips
+      - ZaraTindall
+
+  - partners:
+      - MarkPhillips
+      - SandyPflueger
+    current: false
+    children:
+      - StephaniePhillips
+
+  - partners:
+      - Anne
+      - TimothyLaurence
+
+  - partners:
+      - PeterPhillips
+      - AutumnPhillips
+    current: false
+    children:
+      - SavannahPhillips
+      - IslaPhillips
+
+  - partners:
+      - ZaraTindall
+      - MikeTindall
+    children:
+      - MiaTindall
+      - LenaTindall
+      - LucasTindall
+
+  - partners:
+      - AndrewMountbattenWindsor
+      - SarahFerguson
+    current: false
+    children:
+      - Beatrice
+      - Eugenie
+
+  - partners:
+      - Beatrice
+      - EdoardoMapelliMozzi
+    children:
+      - SiennaMapelliMozzi
+      - AthenaMapelliMozzi
+
+  - partners:
+      - Eugenie
+      - JackBrooksbank
+    children:
+      - AugustBrooksbank
+      - ErnestBrooksbank
+
+  - partners:
+      - Edward
+      - Sophie
+    children:
+      - LouiseWindsor
+      - James
+
+config:
+  origin: ElizabethII
+  skipExpansion: []
+  skipVisit: []

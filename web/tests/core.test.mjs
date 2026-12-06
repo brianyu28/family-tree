@@ -1,0 +1,221 @@
+// Unit tests for the web viewer's pure modules. No dependencies:
+//   node --test web/tests/
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as M from "../js/model.js";
+import { describe, sentence, bloodTerm } from "../js/kinship.js";
+import { computeLayout, DIM } from "../js/layout.js";
+
+// A slice of examples/royal-extended.yaml, as the object yaml.load would return.
+const RAW = {
+  people: {
+    Victoria: { name: "Queen Victoria" },
+    Albert: { name: "Prince Albert" },
+    ChristianIX: { name: "Christian IX" },
+    LouiseHK: { name: "Louise of Hesse-Kassel" },
+    EdwardVII: { name: "Edward VII" },
+    Alexandra: { name: "Alexandra of Denmark" },
+    Alice: { name: "Princess Alice" },
+    LouisIV: { name: "Louis IV" },
+    VictoriaHesse: { name: "Victoria of Hesse" },
+    LouisBattenberg: { name: "Louis of Battenberg" },
+    GeorgeIGreece: { name: "George I of Greece" },
+    Olga: { name: "Olga Constantinovna" },
+    AndrewGreece: { name: "Andrew of Greece" },
+    AliceBattenberg: { name: "Alice of Battenberg" },
+    GeorgeV: { name: "George V" },
+    Mary: { name: "Mary of Teck" },
+    GeorgeVI: { name: "George VI" },
+    QueenMother: { name: "Queen Mother" },
+    ElizabethII: { name: "Elizabeth II" },
+    Philip: { name: "Philip" },
+    Margaret: { name: "Margaret" },
+    Charles: { name: "Charles" },
+    Diana: { name: "Diana" },
+    Camilla: { name: "Camilla" },
+    APB: { name: "Andrew Parker Bowles" },
+    Tom: { name: "Tom Parker Bowles" },
+    Anne: { name: "Anne" },
+    Mark: { name: "Mark Phillips" },
+    Sandy: { name: "Sandy Pflueger" },
+    Stephanie: { name: "Stephanie Phillips" },
+    Peter: { name: "Peter Phillips" },
+    William: { name: "William" },
+    Catherine: { name: "Catherine" },
+    Harry: { name: "Harry" },
+    Meghan: { name: "Meghan" },
+    George: { name: "George" },
+    Eugenie: { name: "Eugenie" },
+    Andrew: { name: "Andrew" },
+    Unrelated: { name: "Someone Else", secondaryName: "1900–1990", note: "kept" },
+  },
+  relationships: [
+    { partners: ["Victoria", "Albert"], children: ["EdwardVII", "Alice"] },
+    { partners: ["ChristianIX", "LouiseHK"], children: ["Alexandra", "GeorgeIGreece"] },
+    { partners: ["EdwardVII", "Alexandra"], children: ["GeorgeV"] },
+    { partners: ["Alice", "LouisIV"], children: ["VictoriaHesse"] },
+    { partners: ["VictoriaHesse", "LouisBattenberg"], children: ["AliceBattenberg"] },
+    { partners: ["GeorgeIGreece", "Olga"], children: ["AndrewGreece"] },
+    { partners: ["AndrewGreece", "AliceBattenberg"], children: ["Philip"] },
+    { partners: ["GeorgeV", "Mary"], children: ["GeorgeVI"] },
+    { partners: ["GeorgeVI", "QueenMother"], children: ["ElizabethII", "Margaret"] },
+    { partners: ["ElizabethII", "Philip"], children: ["Charles", "Anne", "Andrew"] },
+    { partners: ["Charles", "Diana"], current: false, children: ["William", "Harry"] },
+    { partners: ["Camilla", "APB"], current: false, children: ["Tom"] },
+    { partners: ["Charles", "Camilla"] },
+    { partners: ["Anne", "Mark"], current: false, children: ["Peter"] },
+    { partners: ["Mark", "Sandy"], current: false, children: ["Stephanie"] },
+    { partners: ["William", "Catherine"], children: ["George"] },
+    { partners: ["Harry", "Meghan"] },
+    { partners: ["Andrew"], children: ["Eugenie"] },
+  ],
+  config: { origin: "ElizabethII", skipExpansion: [], skipVisit: [] },
+};
+
+const load = () => M.normalize(structuredClone(RAW)).family;
+const rel = (f, a, b) => sentence(f, a, b, describe(M.buildIndex(f), a, b));
+
+test("bloodTerm covers direct lines, collaterals and cousins", () => {
+  assert.equal(bloodTerm(0, 1), "child");
+  assert.equal(bloodTerm(0, 3), "great-grandchild");
+  assert.equal(bloodTerm(7, 0), "5th great-grandparent");
+  assert.equal(bloodTerm(1, 1, true), "half-sibling");
+  assert.equal(bloodTerm(3, 1), "great-aunt/uncle");
+  assert.equal(bloodTerm(1, 2), "niece/nephew");
+  assert.equal(bloodTerm(2, 2), "first cousin");
+  assert.equal(bloodTerm(3, 2), "first cousin once removed");
+  assert.equal(bloodTerm(4, 4), "third cousin");
+  assert.equal(bloodTerm(3, 6), "second cousin three times removed");
+});
+
+test("relationship sentences", () => {
+  const f = load();
+  assert.equal(rel(f, "George", "ElizabethII"), "Elizabeth II is George’s great-grandparent.");
+  assert.equal(rel(f, "William", "Harry"), "Harry is William’s sibling.");
+  assert.equal(rel(f, "Harry", "Anne"), "Anne is Harry’s aunt/uncle.");
+  assert.equal(rel(f, "George", "Eugenie"), "Eugenie is George’s first cousin once removed.");
+  assert.equal(rel(f, "Peter", "Stephanie"), "Stephanie Phillips is Peter Phillips’s half-sibling.");
+  assert.equal(rel(f, "William", "Tom"), "Tom Parker Bowles is William’s step-sibling.");
+  assert.equal(rel(f, "William", "Camilla"), "Camilla is William’s step-parent.");
+  assert.equal(rel(f, "Catherine", "Charles"), "Charles is Catherine’s parent-in-law.");
+  assert.equal(rel(f, "Harry", "Catherine"), "Catherine is Harry’s sibling-in-law.");
+  assert.equal(rel(f, "Meghan", "Catherine"), "Catherine is Meghan’s sibling-in-law.");
+  assert.equal(rel(f, "Charles", "Diana"), "Diana is Charles’s former partner.");
+});
+
+test("pedigree collapse yields every relationship", () => {
+  const f = load();
+  // Third cousins via Victoria & Albert, second cousins once removed via Christian IX.
+  assert.equal(
+    rel(f, "ElizabethII", "Philip"),
+    "Philip is Elizabeth II’s partner, second cousin once removed and third cousin."
+  );
+});
+
+test("unconnected people", () => {
+  const f = load();
+  assert.equal(rel(f, "George", "Unrelated"), "Someone Else and George aren’t connected in this file.");
+});
+
+test("distances respect partner cost, blocked people and skipExpansion", () => {
+  const f = load();
+  const idx = M.buildIndex(f);
+  const d0 = M.distances(idx, "William", { maxDepth: 1, partnerCost: 0 });
+  assert.deepEqual(new Set(d0.keys()), new Set(["William", "Charles", "Diana", "Camilla", "Catherine", "George"]));
+  const d1 = M.distances(idx, "William", { maxDepth: 1, partnerCost: 1 });
+  assert.ok(!d1.has("Camilla"));
+  const blocked = M.distances(idx, "William", { blocked: new Set(["Charles"]) });
+  assert.ok(!blocked.has("ElizabethII"));
+  const noExpand = M.distances(idx, "George", { noExpand: new Set(["Charles"]) });
+  assert.ok(noExpand.has("Charles") && !noExpand.has("ElizabethII"));
+});
+
+test("YAML round trip keeps structure, order and unknown fields", () => {
+  const f = load();
+  const plain = M.toPlain(f);
+  assert.deepEqual(Object.keys(plain), ["people", "relationships", "config"]);
+  assert.deepEqual(Object.keys(plain.people), Object.keys(RAW.people));
+  assert.equal(plain.people.Unrelated.note, "kept");
+  assert.deepEqual(plain.relationships[10], { partners: ["Charles", "Diana"], current: false, children: ["William", "Harry"] });
+  assert.deepEqual(plain.relationships[12], { partners: ["Charles", "Camilla"] });
+  const again = M.toPlain(M.normalize(structuredClone(plain)).family);
+  assert.deepEqual(again, plain);
+});
+
+test("normalize tolerates sloppy input and reports unknown references", () => {
+  const { family, warnings } = M.normalize({ people: { A: null }, relationships: [{ partners: ["A", "B"] }, null] });
+  assert.ok(family.people.has("B"));
+  assert.equal(family.config.origin, "A");
+  assert.equal(warnings.length, 1);
+});
+
+test("edits: rename, add, remove", () => {
+  const f = load();
+  assert.equal(M.renamePerson(f, "Charles", "CharlesIII"), null);
+  assert.ok(f.relationships.some((r) => r.partners.includes("CharlesIII")));
+  assert.match(M.renamePerson(f, "Anne", "CharlesIII"), /already used/);
+
+  const baby = M.addPerson(f, { name: "Baby Sussex" });
+  assert.equal(baby, "BabySussex");
+  const ri = M.findRel(f, ["Harry", "Meghan"]);
+  M.addChild(f, baby, { ri });
+  const idx = M.buildIndex(f);
+  assert.deepEqual(idx.parents(baby).sort(), ["Harry", "Meghan"]);
+
+  // A second parent joins a single-parent relationship
+  M.addParent(f, "Eugenie", "Sarah");
+  assert.deepEqual(M.buildIndex(f).parents("Eugenie").sort(), ["Andrew", "Sarah"]);
+
+  M.removePerson(f, "Meghan");
+  assert.ok(!f.relationships.some((r) => r.partners.includes("Meghan")));
+  assert.deepEqual(M.buildIndex(f).parents(baby), ["Harry"]);
+});
+
+test("layout: no overlaps, partners side by side, children below parents", () => {
+  const f = load();
+  const L = computeLayout(f, new Set(f.people.keys()), "ElizabethII");
+  const pos = new Map(L.nodes.map((n) => [n.id, n]));
+  assert.equal(L.nodes.length, f.people.size);
+  const rows = new Map();
+  for (const n of L.nodes) (rows.get(n.y) ?? rows.set(n.y, []).get(n.y)).push(n.x);
+  for (const xs of rows.values()) {
+    xs.sort((a, b) => a - b);
+    for (let i = 1; i < xs.length; i++) assert.ok(xs[i] - xs[i - 1] >= DIM.W + Math.min(DIM.GAP, DIM.PGAP) - 0.01, "boxes overlap");
+  }
+  for (const r of f.relationships) {
+    const [a, b] = r.partners;
+    if (b) assert.equal(pos.get(a).y, pos.get(b).y, `${a} and ${b} on one row`);
+    for (const c of r.children) assert.ok(pos.get(c).y > pos.get(a).y, `${c} below ${a}`);
+  }
+  // Elizabeth and Philip are adjacent despite being on very different ancestral lines
+  assert.ok(Math.abs(pos.get("ElizabethII").x - pos.get("Philip").x) < DIM.W + DIM.PGAP + 1);
+});
+
+test("layout: in-laws' parents and siblings stay next to them", () => {
+  // One big family whose children marry into three other families. The in-laws'
+  // parents have no parents in the file, so a purely top-down walk reaches them
+  // last; they should still end up beside the person who married in.
+  const people = { A: {}, B: {} };
+  const relationships = [{ partners: ["A", "B"], children: [] }];
+  for (let i = 0; i < 8; i++) {
+    people["K" + i] = {}; people["KP" + i] = {}; people["G" + i] = {};
+    relationships[0].children.push("K" + i);
+    relationships.push({ partners: ["K" + i, "KP" + i], children: ["G" + i] });
+  }
+  const inlaws = [["K2", "Robin"], ["K4", "Sam"], ["K6", "Pat"]];
+  for (const [k, who] of inlaws) {
+    const sibs = [1, 2, 3].map((i) => who + "Sib" + i);
+    for (const id of [who, who + "P1", who + "P2", ...sibs]) people[id] = {};
+    relationships.push({ partners: [k, who], children: [] });
+    relationships.push({ partners: [who + "P1", who + "P2"], children: [who, ...sibs] });
+  }
+  const f = M.normalize({ people, relationships, config: { origin: "A" } }).family;
+  const L = computeLayout(f, new Set(f.people.keys()), "A");
+  const x = new Map(L.nodes.map((n) => [n.id, n.x]));
+  const slot = DIM.W + DIM.GAP;
+  for (const [, who] of inlaws) {
+    for (const i of [1, 2, 3]) assert.ok(Math.abs(x.get(who + "Sib" + i) - x.get(who)) <= 3.5 * slot, `${who}'s sibling ${i} is beside ${who}`);
+    const parents = (x.get(who + "P1") + x.get(who + "P2")) / 2;
+    assert.ok(Math.abs(parents - x.get(who)) <= 3.5 * slot, `${who}'s parents are above ${who}`);
+  }
+});
