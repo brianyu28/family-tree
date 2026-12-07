@@ -28,6 +28,7 @@ const S = {
   degree: Infinity,
   mode: "family", // "family" (N degrees) | "anc" (N generations up) | "desc" (N generations down)
   lineage: true, // highlight the selected person's ancestors and descendants
+  showDates: true, // years line on boxes
   partnerCost: 0,
   respectSkipExp: false, // "Preview PNG settings": apply config.skipExpansion / skipVisit to the view
   badges: true,
@@ -52,6 +53,131 @@ const S = {
 S.idx = M.buildIndex(S.family);
 
 const name = (id) => M.displayName(S.family, id);
+
+// ---------------------------------------------------------------------------
+// Optional person fields (see web/README.md). Dates are free text that keep
+// their precision: "1908-12-04", "1828-12", "1898", "1876/1877", "c. 1827",
+// "before 1940", "1920?".
+
+const PERSON_FIELD_UI = [
+  ["previousName", "Previous name", "text", "an earlier name"],
+  ["maidenName", "Maiden name", "text", "birth surname"],
+  ["gender", "Gender", "gender"],
+  ["born", "Born", "date"],
+  ["birthPlace", "Birth place", "text", ""],
+  ["died", "Died", "date"],
+  ["deathPlace", "Death place", "text", ""],
+  ["notes", "Notes", "textarea", ""],
+];
+const DATE_HINT = "YYYY-MM-DD, YYYY, c. 1850…";
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "1908-12-04" → "4 Dec 1908", "1828-12" → "Dec 1828"; anything else as written. */
+function fmtDate(v) {
+  if (v == null || v === "") return "";
+  const s = String(v);
+  let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (m) return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+  m = /^(\d{4})-(\d{2})$/.exec(s);
+  if (m) return `${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+  return s;
+}
+
+/** Short year for boxes: "1876/1877" → "1876/77", "c. 1827" → "c. 1827", "before 1940" → "bef. 1940". */
+function shortYear(v) {
+  if (v == null || v === "") return "";
+  const s = String(v);
+  const m = /(\d{4})(?:\/(\d{2,4}))?/.exec(s);
+  if (!m) return s.length <= 8 ? s : "";
+  let y = m[1] + (m[2] ? "/" + m[2].slice(-2) : "");
+  if (/^(c\.|ca\.?|abt|about)/i.test(s)) y = "c. " + y;
+  else if (/^bef/i.test(s)) y = "bef. " + y;
+  else if (/^aft/i.test(s)) y = "aft. " + y;
+  if (s.includes("?")) y += "?";
+  return y;
+}
+
+/** Years line for a box: "1876/77 – 1932", "b. 1939", "d. 1965". */
+function lifespan(p) {
+  const b = shortYear(p.born), d = shortYear(p.died);
+  if (b && d) return `${b} – ${d}`;
+  if (b) return `b. ${b}`;
+  if (d) return `d. ${d}`;
+  return "";
+}
+
+/** "4 Dec 1908, Brooklyn – 22 Jul 1999" for the details panel. */
+function lifeLine(p) {
+  const part = (date, place) => [fmtDate(date), place].filter(Boolean).join(", ");
+  const b = part(p.born, p.birthPlace), d = part(p.died, p.deathPlace);
+  if (b && d) return `${b} – ${d}`;
+  if (b) return `Born ${b}`;
+  if (d) return `Died ${d}`;
+  return "";
+}
+
+/** Relationship keys with their own control in the partnership panel. */
+const REL_UI_FIELDS = [...M.RELATIONSHIP_FIELDS, "speculative"];
+const SPEC_TAG = `<span class="spec-tag" title="Speculative: a guess, not confirmed">guess</span>`;
+
+/** Speculative relationships linking people in `ids` (a highlighted connection). */
+function speculativeAmong(ids) {
+  const set = new Set(ids);
+  return S.family.relationships.filter((r) => r.extra.speculative
+    && [...r.partners, ...r.children].filter((x) => set.has(x)).length >= 2);
+}
+
+/**
+ * Editable name/value rows for every field the tool has no dedicated control
+ * for, plus an "add field" row. `scope` distinguishes person vs partnership.
+ */
+function customFieldsHtml(obj, builtin, scope) {
+  const rows = Object.entries(obj).filter(([k]) => !builtin.includes(k)).map(([k, v]) => {
+    const nested = v !== null && typeof v === "object";
+    return `<div class="cf-row">
+      <input class="cf-key" data-scope="${scope}" data-cf-old="${esc(k)}" value="${esc(k)}" aria-label="Field name" spellcheck="false" />
+      ${nested
+        ? `<code class="cf-nested" title="Edit nested values in the YAML tab">${esc(JSON.stringify(v))}</code>`
+        : `<input class="cf-val" data-scope="${scope}" data-cf-key="${esc(k)}" value="${esc(v ?? "")}" aria-label="${esc(k)}" />`}
+      <button class="xbtn" data-act="cf-del" data-scope="${scope}" data-cf-key="${esc(k)}" title="Remove field ${esc(k)}">✕</button>
+    </div>`;
+  }).join("");
+  return `<div class="cf">${rows}
+    <div class="cf-row cf-new">
+      <input class="cf-new-key" placeholder="new field" aria-label="New field name" spellcheck="false" />
+      <input class="cf-new-val" placeholder="value" aria-label="New field value" />
+      <button data-act="cf-add" data-scope="${scope}" title="Add this field">Add</button>
+    </div>
+    <div class="err cf-err" hidden></div>
+  </div>`;
+}
+
+/** Keep numbers and booleans as such if the user edits them back into that shape. */
+function castLike(old, text) {
+  if (typeof old === "number" && /^-?\d+(\.\d+)?$/.test(text)) return Number(text);
+  if (typeof old === "boolean" && /^(true|false)$/i.test(text)) return /^true$/i.test(text);
+  return text;
+}
+
+/** Apply a custom-field edit to `obj` (rename keeps the field's position). */
+function applyCustomField(obj, action, key, value, newKey) {
+  if (action === "set") obj[key] = castLike(obj[key], value);
+  else if (action === "delete") delete obj[key];
+  else if (action === "rename") {
+    const entries = Object.entries(obj).map(([k, v]) => [k === key ? newKey : k, v]);
+    for (const k of Object.keys(obj)) delete obj[k];
+    Object.assign(obj, Object.fromEntries(entries));
+  }
+}
+
+/** Validates a field name; returns an error message or null. */
+function badFieldName(k, obj, builtin) {
+  if (!k) return "Give the field a name.";
+  if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(k)) return "Use letters, digits, - and _ (starting with a letter).";
+  if (builtin.includes(k)) return `“${k}” has its own control above.`;
+  if (k in obj) return `“${k}” already exists.`;
+  return null;
+}
 
 // ---------------------------------------------------------------------------
 // Visibility
@@ -203,22 +329,29 @@ function label(id) {
   const p = S.family.people.get(id) || {};
   const nm = p.name || id;
   const sub = p.secondaryName ? String(p.secondaryName) : "";
-  const key = nm + "\u0000" + sub;
+  const yrs = S.showDates ? lifespan(p) : "";
+  const key = nm + "\u0000" + sub + "\u0000" + yrs;
   if (labelCache.has(key)) return labelCache.get(key);
   const maxW = DIM.W - 18;
-  const maxLines = sub ? 2 : 3;
+  const maxLines = sub || yrs ? 2 : 3;
   let size = 14, lines;
-  for (size of [14, 13, 12, 11]) {
+  for (size of sub && yrs ? [12, 11] : [14, 13, 12, 11]) {
     lines = wrap(nm, size, maxW);
     if (lines.length <= (size >= 13 ? 2 : maxLines) && lines.every((l) => textWidth(l, size) <= maxW)) break;
   }
   if (lines.length > maxLines) lines = [...lines.slice(0, maxLines - 1), lines.slice(maxLines - 1).join(" ")];
   lines = lines.map((l) => truncate(l, size, maxW));
   const subLine = sub ? truncate(sub, 11, maxW, 400) : "";
+  const yrsLine = yrs ? truncate(yrs, 10.5, maxW, 400) : "";
   const lh = size * 1.18;
-  const total = lines.length * lh + (subLine ? 15 : 0);
+  const total = lines.length * lh + (subLine ? 15 : 0) + (yrsLine ? 13 : 0);
   const y0 = -total / 2 + size * 0.86;
-  const out = { lines: lines.map((t, i) => ({ t, y: y0 + i * lh })), size, sub: subLine, subY: y0 + lines.length * lh + 2 };
+  const subY = y0 + lines.length * lh + 2;
+  const out = {
+    lines: lines.map((t, i) => ({ t, y: y0 + i * lh })), size,
+    sub: subLine, subY,
+    yrs: yrsLine, yrsY: subY + (subLine ? 14 : 0),
+  };
   labelCache.set(key, out);
   return out;
 }
@@ -343,6 +476,7 @@ function render({ frame = null } = {}) {
       .selectAll("title").data((d) => [d]).join("title").text((d) => relTitle(d.ri));
     g.select("g.lines").selectAll("path.link")
       .classed("dashed", (d) => d.dashed)
+      .classed("speculative", (d) => d.speculative)
       .classed("on-path", onPath)
       .classed("lineage", onLineage);
   });
@@ -398,6 +532,8 @@ function render({ frame = null } = {}) {
       .attr("y", (l) => l.y).style("font-size", lb.size + "px").text((l) => l.t);
     g.selectAll("text.sub").data(lb.sub ? [lb] : []).join("text").attr("class", "sub")
       .attr("y", (l) => l.subY).style("font-size", "11px").text((l) => l.sub);
+    g.selectAll("text.yrs").data(lb.yrs ? [lb] : []).join("text").attr("class", "yrs")
+      .attr("y", (l) => l.yrsY).text((l) => l.yrs);
   });
   nodes.each(function (d) {
     const n = hiddenRelatives(d.id);
@@ -590,7 +726,7 @@ function relLabel(r) {
 }
 function relTitle(ri) {
   const r = S.family.relationships[ri];
-  return r ? `${relLabel(r)}${r.partners.length > 1 && r.current === false ? " (former)" : ""} — click to select` : "";
+  return r ? `${relLabel(r)}${r.partners.length > 1 && r.current === false ? " (former)" : ""}${r.extra.speculative ? " (speculative)" : ""} — click to select` : "";
 }
 
 function toast(msg) {
@@ -779,7 +915,7 @@ function searchPeople(q, limit = 12) {
   const toks = q.split(/\s+/);
   const out = [];
   for (const [id, p] of S.family.people) {
-    const hay = fold(`${p.name ?? ""} ${p.secondaryName ?? ""} ${id}`);
+    const hay = fold(`${p.name ?? ""} ${p.secondaryName ?? ""} ${p.maidenName ?? ""} ${p.previousName ?? ""} ${id}`);
     if (!toks.every((t) => hay.includes(t))) continue;
     const nm = fold(p.name ?? id);
     const score = nm.startsWith(q) ? 0 : nm.split(/\s+/).some((w) => w.startsWith(toks[0])) ? 1 : fold(id).includes(q) ? 3 : 2;
@@ -928,6 +1064,7 @@ $("#opt-partner").onchange = (e) => { S.partnerCost = e.target.checked ? 1 : 0; 
 $("#opt-skipexp").onchange = (e) => { S.respectSkipExp = e.target.checked; refresh({ frame: "auto" }); };
 $("#opt-badges").onchange = (e) => { S.badges = e.target.checked; render(); };
 $("#opt-lineage").onchange = (e) => { S.lineage = e.target.checked; render(); };
+$("#opt-dates").onchange = (e) => { S.showDates = e.target.checked; labelCache.clear(); render(); };
 $("#opt-motion").checked = motion;
 $("#opt-motion").onchange = (e) => { motion = e.target.checked; };
 $("#undo-btn").onclick = undo;
@@ -1029,7 +1166,8 @@ function renderPartnership(pane) {
     <div class="p-head">
       <div class="kicker">${couple ? "Partnership" : r.partners.length ? "Single parent" : "Siblings"}</div>
       <h2>${esc(relLabel(r))}</h2>
-      <div class="sub">${couple ? (r.current ? "Current" : "Former") + " · " : ""}${kids.length} child${kids.length === 1 ? "" : "ren"}</div>
+      <div class="sub">${couple ? (r.current ? "Current" : "Former") + " · " : ""}${kids.length} child${kids.length === 1 ? "" : "ren"}${r.extra.speculative ? ` · <span class="spec-tag">guess</span>` : ""}</div>
+      ${r.extra.married || r.extra.marriagePlace ? `<div class="life">Married ${esc([fmtDate(r.extra.married), r.extra.marriagePlace].filter(Boolean).join(", "))}</div>` : ""}
     </div>
     <div class="btn-row">
       <button data-act="center" title="Centre the view on this family">Centre</button>
@@ -1038,17 +1176,32 @@ function renderPartnership(pane) {
     <h3>Partners</h3>
     <div class="kids">${r.partners.map((p) => `<span class="kidchip"><span data-go="${esc(p)}">${esc(name(p))}</span><button class="xbtn" data-act="unlink" data-who="${esc(p)}" title="Remove ${esc(name(p))} from this partnership">✕</button></span>`).join("") || `<span class="none">None listed</span>`}
       ${r.partners.length < 2 ? `<button class="pchip" data-act="addrel" data-mode="partner">+ partner</button>` : ""}</div>
-    ${couple ? `<label class="check" style="margin-top:8px"><input type="checkbox" data-act="current" ${r.current ? "checked" : ""}/> <span>Current partnership <span class="muted small">(unchecked = former, drawn dashed)</span></span></label>` : ""}
+    ${couple ? `<label class="check" style="margin-top:8px"><input type="checkbox" data-act="current" ${r.current ? "checked" : ""}/> <span>Current partnership <span class="muted small">(unchecked = former, drawn dashed)</span></span></label>
+    <label class="field"><span>Married</span><input data-rfield="married" value="${esc(r.extra.married ?? "")}" placeholder="${DATE_HINT}" spellcheck="false" /></label>
+    <label class="field"><span>Place</span><input data-rfield="marriagePlace" value="${esc(r.extra.marriagePlace ?? "")}" /></label>` : ""}
+    <label class="check" style="margin-top:8px"><input type="checkbox" data-act="speculative" ${r.extra.speculative ? "checked" : ""}/> <span>Speculative <span class="muted small">(a guess, not confirmed; drawn dotted)</span></span></label>
     <h3>Children</h3>
     <div class="kids">${kids.map((c) => `<span class="kidchip"><span data-go="${esc(c)}">${esc(name(c))}</span><button class="xbtn" data-act="unlink" data-who="${esc(c)}" title="Remove ${esc(name(c))} from this family">✕</button></span>`).join("")}
       <button class="pchip" data-act="addrel" data-mode="child">+ child</button></div>
     <div id="add-slot"></div>
+    <h3>Custom fields</h3>
+    ${customFieldsHtml(r.extra, REL_UI_FIELDS, "rel")}
     <h3>Danger zone</h3>
     <button class="danger" data-act="delete">Delete this ${couple ? "partnership" : "family"}</button>
     <p class="small muted">People are kept; only the link between them is removed.</p>`;
   pane.onchange = (e) => {
     const t = e.target;
     if (t.dataset.act === "current") mutate((fam) => { fam.relationships[ri].current = t.checked; });
+    else if (t.dataset.act === "speculative") mutate((fam) => {
+      if (t.checked) fam.relationships[ri].extra.speculative = true;
+      else delete fam.relationships[ri].extra.speculative;
+    });
+    else if (t.dataset.rfield) mutate(() => {
+      const v = t.value.trim();
+      if (v) r.extra[t.dataset.rfield] = v;
+      else delete r.extra[t.dataset.rfield];
+    });
+    else if (t.matches(".cf-val, .cf-key")) customFieldChange(t, () => r.extra, REL_UI_FIELDS);
   };
   pane.onclick = (e) => {
     const go = e.target.closest("[data-go]");
@@ -1056,6 +1209,7 @@ function renderPartnership(pane) {
     const btn = e.target.closest("[data-act]");
     if (!btn || btn.tagName === "INPUT") return;
     const act = btn.dataset.act;
+    if (act === "cf-add" || act === "cf-del") { customFieldClick(btn, () => r.extra, REL_UI_FIELDS); return; }
     if (act === "center") {
       const ids = [...r.partners, ...r.children].filter((id) => S.visible.has(id));
       const ns = S.layout.nodes.filter((n) => ids.includes(n.id));
@@ -1079,6 +1233,39 @@ function renderPartnership(pane) {
   };
 }
 const avgX = (ns) => ns.reduce((t, n) => t + n.x, 0) / ns.length;
+
+/** Value edits and renames in a custom-field row. `getObj` returns the live object to edit. */
+function customFieldChange(t, getObj, builtin) {
+  const pane = t.closest(".cf");
+  const err = $(".cf-err", pane);
+  if (t.classList.contains("cf-val")) {
+    mutate(() => applyCustomField(getObj(), "set", t.dataset.cfKey, t.value));
+    return;
+  }
+  const oldKey = t.dataset.cfOld, newKey = t.value.trim();
+  if (newKey === oldKey) return;
+  const obj = getObj();
+  const problem = badFieldName(newKey, obj, builtin);
+  if (problem) { err.textContent = problem; err.hidden = false; t.value = oldKey; return; }
+  mutate(() => applyCustomField(getObj(), "rename", oldKey, null, newKey));
+}
+
+/** "Add" and "✕" buttons for custom fields. */
+function customFieldClick(btn, getObj, builtin) {
+  const pane = btn.closest(".cf");
+  const err = $(".cf-err", pane);
+  if (btn.dataset.act === "cf-del") {
+    const k = btn.dataset.cfKey;
+    mutate(() => applyCustomField(getObj(), "delete", k));
+    toast(`Removed ${k} (⌘Z to undo)`);
+    return;
+  }
+  const k = $(".cf-new-key", pane).value.trim();
+  const v = $(".cf-new-val", pane).value;
+  const problem = badFieldName(k, getObj(), builtin);
+  if (problem) { err.textContent = problem; err.hidden = false; $(".cf-new-key", pane).focus(); return; }
+  mutate(() => applyCustomField(getObj(), "set", k, v));
+}
 
 /** Add a child or a second partner to the selected partnership. */
 function renderRelAddForm(mode) {
@@ -1160,24 +1347,41 @@ function renderPerson() {
     if (r.partners.includes(id)) {
       const others = r.partners.filter((x) => x !== id);
       return `<div class="rel-card">
-        <div class="top"><span class="grow">${others.length ? "With " + others.map((o) => chip(o)).join(" ") : `<span class="muted">Single parent</span>`}</span>
+        <div class="top"><span class="grow">${others.length ? "With " + others.map((o) => chip(o)).join(" ") : `<span class="muted">Single parent</span>`}${r.extra.speculative ? " " + SPEC_TAG : ""}</span>
           ${others.length ? `<label class="check" title="Unchecked = former partner (drawn dashed)"><input type="checkbox" data-act="current" data-ri="${ri}" ${r.current ? "checked" : ""}/> current</label>` : ""}
           <button class="xbtn" data-act="delrel" data-ri="${ri}" title="Delete this relationship (people are kept)">✕</button></div>
         <div class="kids">${r.children.map((c) => `<span class="kidchip"><span data-go="${esc(c)}">${esc(name(c))}</span><button class="xbtn" data-act="unlink" data-ri="${ri}" data-who="${esc(c)}" title="Remove ${esc(name(c))} from this relationship">✕</button></span>`).join("")}
           <button class="pchip" data-act="add" data-mode="child" data-ri="${ri}" title="Add a child to this relationship">+ child</button></div>
       </div>`;
     }
-    return `<div class="rel-card"><div class="top"><span class="grow">Child of ${r.partners.length ? r.partners.map((o) => chip(o)).join(" ") : '<span class="muted">unknown parents</span>'}</span>
+    return `<div class="rel-card"><div class="top"><span class="grow">Child of ${r.partners.length ? r.partners.map((o) => chip(o)).join(" ") : '<span class="muted">unknown parents</span>'}${r.extra.speculative ? " " + SPEC_TAG : ""}</span>
       <button class="xbtn" data-act="unlink" data-ri="${ri}" data-who="${esc(id)}" title="Remove ${esc(name(id))} from this relationship">✕</button></div></div>`;
   }).join("");
 
-  const extras = Object.entries(p).filter(([k]) => !["name", "secondaryName"].includes(k));
+  const life = lifeLine(p);
+  const nee = p.maidenName && !String(p.name ?? "").includes(p.maidenName) ? `née ${p.maidenName}` : "";
+  const fieldRow = ([key, label, kind, hint]) => {
+    const v = p[key] ?? "";
+    if (kind === "gender") {
+      return `<label class="field"><span>${label}</span><select data-field="gender">
+        <option value="" ${!v ? "selected" : ""}>Unspecified</option>
+        <option value="female" ${v === "female" ? "selected" : ""}>Female</option>
+        <option value="male" ${v === "male" ? "selected" : ""}>Male</option>
+        ${v && v !== "female" && v !== "male" ? `<option value="${esc(v)}" selected>${esc(v)}</option>` : ""}
+      </select></label>`;
+    }
+    if (kind === "textarea") {
+      return `<label class="field top"><span>${label}</span><textarea data-field="${key}" rows="${String(v).length > 80 ? 4 : 2}">${esc(v)}</textarea></label>`;
+    }
+    return `<label class="field"><span>${label}</span><input data-field="${key}" value="${esc(v)}" placeholder="${esc(kind === "date" ? DATE_HINT : hint)}" ${kind === "date" ? 'spellcheck="false"' : ""} /></label>`;
+  };
 
   pane.innerHTML = `
     ${warningsHtml()}
     <div class="p-head">
       <h2>${esc(name(id))}</h2>
-      ${p.secondaryName ? `<div class="sub">${esc(p.secondaryName)}</div>` : ""}
+      ${p.secondaryName || nee ? `<div class="sub">${esc([p.secondaryName, nee].filter(Boolean).join(" · "))}</div>` : ""}
+      ${life ? `<div class="life">${esc(life)}</div>` : ""}
       <code>${esc(id)}</code>
     </div>
     <div class="btn-row">
@@ -1202,7 +1406,9 @@ function renderPerson() {
     <label class="field"><span>Name</span><input id="f-name" value="${esc(p.name ?? "")}" placeholder="${esc(id)}" /></label>
     <label class="field"><span>Secondary</span><input id="f-sec" value="${esc(p.secondaryName ?? "")}" placeholder="e.g. 1926–2022, 李小龍" /></label>
     <label class="field"><span>Identifier</span><input id="f-id" value="${esc(id)}" spellcheck="false" /><span class="err" id="f-id-err"></span></label>
-    ${extras.length ? `<div class="small muted">Other fields: ${extras.map(([k, v]) => `<code>${esc(k)}: ${esc(typeof v === "object" ? JSON.stringify(v) : v)}</code>`).join(", ")} (edit in YAML tab)</div>` : ""}
+    ${PERSON_FIELD_UI.map(fieldRow).join("")}
+    <h4>Custom fields</h4>
+    ${customFieldsHtml(p, M.PERSON_FIELDS, "person")}
     <h4>PNG output</h4>
     <p class="small muted" style="margin:0 0 4px">Saved in the file for the PNG generator. They don’t change this view unless you turn on “Preview PNG settings” under Options.</p>
     <label class="check"><input type="checkbox" data-act="skipexp" ${f.config.skipExpansion.includes(id) ? "checked" : ""}/> <span>Don’t expand beyond this person <code class="muted">skipExpansion</code></span></label>
@@ -1265,6 +1471,7 @@ function bindPersonPane(pane) {
     if (!a || a.tagName === "INPUT") return;
     const act = a.dataset.act;
     const ri = a.dataset.ri != null ? Number(a.dataset.ri) : null;
+    if (act === "cf-add" || act === "cf-del") { customFieldClick(a, () => S.family.people.get(id), M.PERSON_FIELDS); return; }
     if (act === "focus") setFocus(id);
     else if (act === "center") centerOn(id);
     else if (act === "hideanc") toggleAncestors(id);
@@ -1296,7 +1503,9 @@ function bindPersonPane(pane) {
   pane.onchange = (e) => {
     const t = e.target;
     if (!id) return;
-    if (t.id === "f-name") mutate((f) => M.updatePerson(f, id, { name: t.value.trim() }));
+    if (t.dataset.field) mutate((f) => M.updatePerson(f, id, { [t.dataset.field]: t.value.trim() }));
+    else if (t.matches(".cf-val, .cf-key")) customFieldChange(t, () => S.family.people.get(id), M.PERSON_FIELDS);
+    else if (t.id === "f-name") mutate((f) => M.updatePerson(f, id, { name: t.value.trim() }));
     else if (t.id === "f-sec") mutate((f) => M.updatePerson(f, id, { secondaryName: t.value.trim() }));
     else if (t.id === "f-id") {
       const nid = t.value.trim();
@@ -1474,6 +1683,10 @@ function updateRelate() {
   const pathHtml = ab.path && ab.path.length > 1
     ? `<div class="path">${ab.path.map((p, i) => (i ? `<span class="step">→ ${stepWord[p.kind]} →</span>` : "") + chip(p.id)).join("")}</div>`
     : "";
+  const specs = speculativeAmong([...(ab.path ?? []).map((p) => p.id), ...(anc?.ids ?? [])]);
+  const specHtml = specs.length
+    ? `<p class="small spec-note">${SPEC_TAG} This depends on ${specs.length === 1 ? "a speculative link" : "speculative links"}: ${specs.map((r) => esc(relLabel(r))).join("; ")}.</p>`
+    : "";
   const commonHtml = anc
     ? `<h3>Common ancestor${anc.common.length > 1 ? "s" : ""}</h3><dl class="kin"><dt></dt><dd>${anc.common.map((c) => chip(c)).join("")}</dd></dl>`
     : "";
@@ -1481,6 +1694,7 @@ function updateRelate() {
     <div class="relation"><div><b>${esc(sentence(f, a, b, ab))}</b></div>
       ${details.length ? `<div class="detail">${esc(details.join(" · "))}</div>` : ""}</div>
     ${a !== b ? `<div class="relation" style="border-left-color:var(--accent);background:var(--accent-soft)">${esc(sentence(f, b, a, ba))}</div>` : ""}
+    ${specHtml}
     ${anc && ab.path ? `<div class="hl-choice" role="radiogroup" aria-label="What to highlight">
         <span class="muted small">Highlight</span>
         <div class="seg"><button role="radio" data-hl="ancestors" aria-checked="${kind === "ancestors"}" title="Both people’s lines up to where they meet">Common ancestors</button><button role="radio" data-hl="path" aria-checked="${kind === "path"}" title="The fewest steps between them">Shortest connection</button></div>
@@ -1711,6 +1925,12 @@ $("#yaml-copy").onclick = async () => {
 
 window.addEventListener("resize", () => {});
 (async function boot() {
+  // A browser that cached an older model.js alongside this app.js would crash
+  // part-way through loading; say what's wrong instead.
+  if (!M.PERSON_FIELDS || !M.RELATIONSHIP_FIELDS) {
+    showBanner(`<span>The browser loaded an out-of-date copy of the viewer. Reload the page without the cache (Safari: ⌥⌘R; Chrome: ⇧⌘R). Serving with <code>python web/serve.py</code> prevents this.</span>`, [["Reload", () => location.reload()]]);
+    return;
+  }
   const files = await discoverExamples();
   const params = new URLSearchParams(location.search);
   const draft = localStorageSafe.get(DRAFT_KEY);
