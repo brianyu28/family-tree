@@ -43,7 +43,7 @@ export function computeLayout(family, visible, focus) {
     const children = r.children.filter((v) => visible.has(v));
     if (partners.length === 0 && children.length < 2) return;
     if (partners.length + children.length < 2) return;
-    unions.push({ ri, partners, children, current: r.current });
+    unions.push({ ri, partners, children, current: r.current, speculative: !!r.extra?.speculative });
   });
   const unionsOf = new Map();
   for (const u of unions) for (const p of new Set([...u.partners, ...u.children])) (unionsOf.get(p) ?? unionsOf.set(p, []).get(p)).push(u);
@@ -499,7 +499,7 @@ function buildGeometry(order, unions, gen, pos) {
   for (const u of unions) {
     const [a, ...rest] = u.partners;
     rest.forEach((b, k) => {
-      const link = { key: `p-${u.ri}-${k}`, ri: u.ri, a, b, current: u.current, kind: adjacent(a, b) ? "adjacent" : gen.get(a) === gen.get(b) ? "routed" : "cross" };
+      const link = { key: `p-${u.ri}-${k}`, ri: u.ri, a, b, current: u.current, speculative: u.speculative, kind: adjacent(a, b) ? "adjacent" : gen.get(a) === gen.get(b) ? "routed" : "cross" };
       if (link.kind === "routed") {
         const lo = Math.min(pos.get(a), pos.get(b)), hi = Math.max(pos.get(a), pos.get(b));
         const list = routedByGen.get(gen.get(a)) ?? routedByGen.set(gen.get(a), []).get(gen.get(a));
@@ -569,7 +569,7 @@ function buildGeometry(order, unions, gen, pos) {
     } else {
       d = `M${pos.get(a)},${y.get(a)}L${pos.get(b)},${y.get(b)}`;
     }
-    links.push({ key: l.key, ri: l.ri, ids: [a, b], d, dashed: !l.current, type: "partner" });
+    links.push({ key: l.key, ri: l.ri, ids: [a, b], d, dashed: !l.current, speculative: l.speculative, type: "partner" });
   }
   for (const grp of childGroups) {
     const { u, pg, dx, lane } = grp;
@@ -591,7 +591,7 @@ function buildGeometry(order, unions, gen, pos) {
         const gx = freeX(cx, between);
         if (gx !== cx) d = `M${dx},${dy}V${busY}H${gx}V${top(c) - DIM.BELOW_BUS / 2}H${cx}V${top(c)}`;
       }
-      links.push({ key: `c-${u.ri}-${c}`, ri: u.ri, ids: [...u.partners, c], d, dashed: false, type: "child" });
+      links.push({ key: `c-${u.ri}-${c}`, ri: u.ri, ids: [...u.partners, c], d, dashed: false, speculative: u.speculative, type: "child" });
     }
   }
 
