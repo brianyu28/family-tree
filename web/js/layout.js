@@ -114,6 +114,10 @@ function layoutComponent(members, unions, gen, hop) {
     }
   }
 
+  const kidPairs = new Set();
+  for (const u of unions) if (u.children.length) for (const a of u.partners) for (const b of u.partners) if (a !== b) kidPairs.add(a + "\u0000" + b);
+  const withKids = (a, b) => (kidPairs.has(a + "\u0000" + b) ? 1 : 0);
+
   // 2. blocks
   const blockOf = new Map();
   const blocks = [];
@@ -127,7 +131,7 @@ function layoutComponent(members, unions, gen, hop) {
       comp.push(c);
       for (const n of adj.get(c)) if (!seen.has(n)) { seen.add(n); q.push(n); }
     }
-    const b = { members: arrangeBlock(comp, adj, rank), gen: gen.get(m), left: 0 };
+    const b = { members: arrangeBlock(comp, adj, rank, withKids), gen: gen.get(m), left: 0 };
     b.width = b.members.length * DIM.W + (b.members.length - 1) * DIM.PGAP;
     b.members.forEach((id) => blockOf.set(id, b));
     blocks.push(b);
@@ -386,27 +390,34 @@ function layoutComponent(members, unions, gen, hop) {
   return x;
 }
 
-/** Arrange a partner-connected group: hub in the middle, partners alternating sides. */
-function arrangeBlock(comp, adj, rank) {
+/**
+ * Arrange a partner-connected group: the hub (most partners) in the middle,
+ * partners alternating either side. Partners the hub has children with go
+ * nearest, so a child line never drops from beside a childless partner.
+ */
+function arrangeBlock(comp, adj, rank, withKids) {
   if (comp.length === 1) return comp;
   const hub = [...comp].sort((a, b) => adj.get(b).length - adj.get(a).length || rank.get(a) - rank.get(b))[0];
   const seq = [hub];
   const seen = new Set([hub]);
   const q = [hub];
-  let flip = false;
+  let right = true;
   while (q.length) {
     const c = q.shift();
-    const ns = adj.get(c).filter((n) => !seen.has(n)).sort((a, b) => rank.get(a) - rank.get(b));
+    const ns = adj.get(c).filter((n) => !seen.has(n))
+      .sort((a, b) => withKids(c, b) - withKids(c, a) || rank.get(a) - rank.get(b));
     for (const n of ns) {
       seen.add(n);
       q.push(n);
-      const ci = seq.indexOf(c);
-      const hi = seq.indexOf(hub);
-      let right;
-      if (c === hub) { right = !flip; flip = !flip; }
-      else right = ci > hi;
-      // insert directly beside c on its outer side
-      seq.splice(right ? ci + 1 : ci, 0, n);
+      if (c === hub) {
+        // hub's partners fill outward from the hub, alternating sides
+        if (right) seq.push(n); else seq.unshift(n);
+        right = !right;
+      } else {
+        // anyone else goes directly beside their partner, on the outer side
+        const ci = seq.indexOf(c);
+        seq.splice(ci > seq.indexOf(hub) ? ci + 1 : ci, 0, n);
+      }
     }
   }
   return seq;
@@ -530,6 +541,16 @@ function buildGeometry(order, unions, gen, pos) {
 
   const nodes = order.map((id) => ({ id, x: pos.get(id), y: y.get(id), gen: gen.get(id) }));
 
+  /** Nearest x to `x0` that doesn't pass through any box in generations `gens`. */
+  const freeX = (x0, gens) => {
+    const pad = 8;
+    const blocked = gens.flatMap((g) => (genRows.get(g) ?? []).map((id) => [pos.get(id) - W / 2 - pad, pos.get(id) + W / 2 + pad]));
+    const free = (x) => blocked.every(([l, r]) => x <= l || x >= r);
+    if (free(x0)) return x0;
+    const candidates = blocked.flatMap(([l, r]) => [l, r]).filter(free);
+    return candidates.sort((a, b) => Math.abs(a - x0) - Math.abs(b - x0))[0] ?? x0;
+  };
+
   // Paths
   const links = [];
   for (const l of partnerLinks) {
@@ -560,7 +581,16 @@ function buildGeometry(order, unions, gen, pos) {
     else dy = y.get(u.partners[0]);
     for (const c of u.children) {
       const cx = pos.get(c);
-      const d = `M${dx},${dy}V${busY}H${cx}V${top(c)}`;
+      let d = `M${dx},${dy}V${busY}H${cx}V${top(c)}`;
+      // A child more than one row down (forced when intermarriage puts a couple
+      // in rows that disagree) drops through a gap in the rows in between
+      // rather than through someone's box, then jogs across to the child.
+      const between = [];
+      for (let g = pg + 1; g < gen.get(c); g++) between.push(g);
+      if (between.length) {
+        const gx = freeX(cx, between);
+        if (gx !== cx) d = `M${dx},${dy}V${busY}H${gx}V${top(c) - DIM.BELOW_BUS / 2}H${cx}V${top(c)}`;
+      }
       links.push({ key: `c-${u.ri}-${c}`, ri: u.ri, ids: [...u.partners, c], d, dashed: false, type: "child" });
     }
   }

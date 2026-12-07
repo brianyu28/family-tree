@@ -10,6 +10,15 @@
 
 const PERSON_KEYS_ORDER = ["name", "secondaryName"];
 
+/** YAML turns unquoted 1908-12-04 into a Date; keep dates as the text the user wrote. */
+function plainValue(v) {
+  if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 10);
+  return v;
+}
+function plainObject(o) {
+  return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, plainValue(v)]));
+}
+
 /** Turn the object produced by yaml.load into a Family. Never throws on bad shape; collects warnings. */
 export function normalize(raw) {
   const warnings = [];
@@ -18,7 +27,7 @@ export function normalize(raw) {
   const people = new Map();
   const rawPeople = raw.people && typeof raw.people === "object" ? raw.people : {};
   for (const [id, p] of Object.entries(rawPeople)) {
-    people.set(String(id), p && typeof p === "object" ? { ...p } : {});
+    people.set(String(id), p && typeof p === "object" ? plainObject(p) : {});
   }
 
   const relationships = [];
@@ -30,7 +39,7 @@ export function normalize(raw) {
       partners: (Array.isArray(partners) ? partners : []).map(String),
       children: (Array.isArray(children) ? children : []).map(String),
       current: current !== false,
-      extra,
+      extra: plainObject(extra),
     };
     for (const id of [...rel.partners, ...rel.children]) {
       if (!people.has(id)) {
