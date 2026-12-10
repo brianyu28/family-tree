@@ -187,7 +187,7 @@ function badFieldName(k, obj, builtin) {
 function computeVisible() {
   const f = S.family;
   const blocked = new Set([...S.hidden, ...ancestorsTuckedAway(), ...(S.respectSkipExp ? f.config.skipVisit : [])]);
-  const anchor = S.focus && f.people.has(S.focus) ? S.focus : f.config.origin;
+  const anchor = S.focus && f.people.has(S.focus) ? S.focus : defaultFocus();
   const noExpand = new Set([...S.stopAt, ...(S.respectSkipExp ? f.config.skipExpansion : [])]);
   let vis;
   if (S.focus && f.people.has(S.focus) && (S.mode === "anc" || S.mode === "desc")) {
@@ -629,10 +629,22 @@ function clearFocus() {
   toast("Focus cleared — showing everyone");
 }
 
-/** Degree / mode controls need a focus; borrow the selection or config.origin. */
+/**
+ * The person to fall back on when there's no focus: the focus the page was opened
+ * with (from the URL), if it's in this file; otherwise config.origin; otherwise anyone.
+ * (config.origin is a PNG-generator setting, so a URL's focus takes priority.)
+ */
+function defaultFocus() {
+  const v = S.initialView;
+  if (v && v.fileName === S.fileName && v.focus && S.family.people.has(v.focus)) return v.focus;
+  const o = S.family.config.origin;
+  return (o && S.family.people.has(o) ? o : null) ?? S.family.people.keys().next().value ?? null;
+}
+
+/** Degree / mode controls need a focus; borrow the selection or the default focus. */
 function ensureFocus() {
   if (S.focus) return;
-  S.focus = (S.selected && S.family.people.has(S.selected) ? S.selected : null) ?? S.family.config.origin ?? S.family.people.keys().next().value ?? null;
+  S.focus = (S.selected && S.family.people.has(S.selected) ? S.selected : null) ?? defaultFocus();
 }
 
 function select(id, { center = false } = {}) {
@@ -716,7 +728,7 @@ function resetView() {
   S.hiddenAnc = new Set(same ? v.hiddenAnc : []);
   S.stopAt = new Set(same ? v.stopAt : []);
   resetRevealed();
-  S.focus = same ? v.focus : S.family.config.origin ?? S.family.people.keys().next().value ?? null;
+  S.focus = same ? v.focus : defaultFocus();
   S.mode = same ? v.mode : "family";
   S.degree = same ? v.degree : S.family.people.size > 150 ? 3 : Infinity;
   S.selected = same ? v.selected : S.focus;
@@ -788,7 +800,7 @@ function afterFamilyChange() {
   S.idx = M.buildIndex(S.family);
   labelCache.clear();
   const has = (id) => id && S.family.people.has(id);
-  if (!has(S.focus)) S.focus = S.family.config.origin ?? S.family.people.keys().next().value ?? null;
+  if (S.focus && !has(S.focus)) S.focus = defaultFocus();
   if (!has(S.selected)) S.selected = null;
   for (const set of [S.hidden, S.extra]) for (const id of set) if (!has(id)) set.delete(id);
   if (S.path && !S.path.every((p) => has(p.id))) S.path = null;
