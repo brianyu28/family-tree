@@ -46,6 +46,8 @@ const S = {
   layout: null,
   prevPos: new Map(),
   dirty: false,
+  editable: true, // false = view-only (default on phones; ?edit=0/1 overrides)
+  baseline: null, // YAML as loaded or last exported, for "unexported changes"
   addMode: null,
   collapsed: new Set(),
   yamlDirty: false,
@@ -740,8 +742,12 @@ function toast(msg) {
   toast.t = setTimeout(() => t.classList.remove("show"), 2200);
 }
 
+/** Markup only shown when editing is allowed. */
+const ED = (html) => (S.editable ? html : "");
+
 /** Apply an edit with undo support. */
 function mutate(fn, { reveal = [] } = {}) {
+  if (!S.editable) return;
   S.history.push(snap());
   if (S.history.length > 200) S.history.shift();
   S.future = [];
@@ -781,7 +787,7 @@ function restoreSnap(s) {
 }
 
 function undo() {
-  if (!S.history.length) return;
+  if (!S.editable || !S.history.length) return;
   S.future.push(snap());
   restoreSnap(S.history.pop());
   afterFamilyChange();
@@ -790,7 +796,7 @@ function undo() {
   toast("Undone");
 }
 function redo() {
-  if (!S.future.length) return;
+  if (!S.editable || !S.future.length) return;
   S.history.push(snap());
   restoreSnap(S.future.pop());
   afterFamilyChange();
@@ -832,6 +838,8 @@ function loadText(text, fileName, { fromDraft = false } = {}) {
   S.degree = family.people.size > 150 ? 3 : Infinity;
   S.prevPos = new Map();
   if (!fromDraft) localStorageSafe.remove(DRAFT_KEY);
+  if (!fromDraft || S.baseline == null) S.baseline = currentYaml();
+  updateUnexported();
   refresh();
   requestAnimationFrame(() => frameView("fit"));
   relPickA.set(S.focus);
@@ -894,7 +902,24 @@ function exportYaml() {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast(`Downloaded ${a.download}`);
+  S.baseline = currentYaml();
+  updateUnexported();
 }
+
+/** True if exporting now would produce something different from what was loaded or last exported. */
+function hasUnexported() {
+  return S.editable && S.family && S.baseline != null && currentYaml() !== S.baseline;
+}
+function updateUnexported() {
+  const on = hasUnexported();
+  document.body.classList.toggle("unexported", on);
+  $("#unexported").hidden = !on;
+}
+// Leaving with changes that were never exported: the browser shows its own "Leave site?" prompt.
+// (Mobile Safari mostly ignores this; the reminder bar covers phones.)
+window.addEventListener("beforeunload", (e) => {
+  if (hasUnexported()) { e.preventDefault(); e.returnValue = ""; }
+});
 
 const localStorageSafe = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
@@ -903,6 +928,7 @@ const localStorageSafe = {
 };
 function saveDraft() {
   localStorageSafe.set(DRAFT_KEY, { fileName: S.fileName, yaml: currentYaml(), savedAt: Date.now() });
+  updateUnexported();
 }
 
 function showBanner(html, buttons = []) {
@@ -1029,6 +1055,8 @@ function syncUrl() {
     else if (S.focus && !S.selected && !S.selRel) p.set("sel", ""); // empty = nobody selected
     if (S.selRel && S.family.relationships.includes(S.selRel)) p.set("rel", String(S.family.relationships.indexOf(S.selRel)));
     if (S.tab !== "person") p.set("tab", S.tab);
+    const editParam = new URLSearchParams(location.search).get("edit");
+    if (editParam === "0" || editParam === "1") p.set("edit", editParam);
     if (document.body.classList.contains("side-closed") && !window.matchMedia?.("(max-width: 820px)").matches) p.set("panel", "closed");
     if (S.hiddenAnc.size) p.set("hideanc", [...S.hiddenAnc].join(","));
     if (S.stopAt.size) p.set("stop", [...S.stopAt].join(","));
@@ -1091,6 +1119,7 @@ $("#side-btn").onclick = () => {
   else { document.body.classList.add("side-closed"); syncUrl(); renderPeek(); }
 };
 $("#peek").onclick = openSide;
+$("#unexported-btn").onclick = () => exportYaml();
 $("#open-btn").onclick = () => $("#file-input").click();
 $("#file-input").onchange = async (e) => {
   const file = e.target.files[0];
@@ -1152,6 +1181,7 @@ window.addEventListener("keydown", (e) => {
 // Side panel
 
 function setTab(tab) {
+  if (!S.editable && tab === "yaml") tab = "person";
   S.tab = tab;
   for (const b of $$(".tabs button")) b.classList.toggle("active", b.dataset.tab === tab);
   for (const p of $$(".pane")) p.hidden = p.id !== "pane-" + tab;
@@ -1219,21 +1249,21 @@ function renderPartnership(pane) {
       ${r.partners.map((p) => `<button data-act="focus" data-who="${esc(p)}" title="Focus on ${esc(name(p))}">Focus ${esc(name(p))}</button>`).join("")}
     </div>
     <h3>Partners</h3>
-    <div class="kids">${r.partners.map((p) => `<span class="kidchip"><span data-go="${esc(p)}">${esc(name(p))}</span><button class="xbtn" data-act="unlink" data-who="${esc(p)}" title="Remove ${esc(name(p))} from this partnership">✕</button></span>`).join("") || `<span class="none">None listed</span>`}
-      ${r.partners.length < 2 ? `<button class="pchip" data-act="addrel" data-mode="partner">+ partner</button>` : ""}</div>
-    ${couple ? `<label class="check" style="margin-top:8px"><input type="checkbox" data-act="current" ${r.current ? "checked" : ""}/> <span>Current partnership <span class="muted small">(unchecked = former, drawn dashed)</span></span></label>
+    <div class="kids">${r.partners.map((p) => `<span class="kidchip"><span data-go="${esc(p)}">${esc(name(p))}</span>${ED(`<button class="xbtn" data-act="unlink" data-who="${esc(p)}" title="Remove ${esc(name(p))} from this partnership">✕</button>`)}</span>`).join("") || `<span class="none">None listed</span>`}
+      ${ED(r.partners.length < 2 ? `<button class="pchip" data-act="addrel" data-mode="partner">+ partner</button>` : "")}</div>
+    ${S.editable && couple ? `<label class="check" style="margin-top:8px"><input type="checkbox" data-act="current" ${r.current ? "checked" : ""}/> <span>Current partnership <span class="muted small">(unchecked = former, drawn dashed)</span></span></label>
     <label class="field"><span>Married</span><input data-rfield="married" value="${esc(r.extra.married ?? "")}" placeholder="${DATE_HINT}" spellcheck="false" /></label>
     <label class="field"><span>Place</span><input data-rfield="marriagePlace" value="${esc(r.extra.marriagePlace ?? "")}" /></label>` : ""}
-    <label class="check" style="margin-top:8px"><input type="checkbox" data-act="speculative" ${r.extra.speculative ? "checked" : ""}/> <span>Speculative <span class="muted small">(a guess, not confirmed; drawn dotted)</span></span></label>
+    ${ED(`<label class="check" style="margin-top:8px"><input type="checkbox" data-act="speculative" ${r.extra.speculative ? "checked" : ""}/> <span>Speculative <span class="muted small">(a guess, not confirmed; drawn dotted)</span></span></label>`)}
     <h3>Children</h3>
-    <div class="kids">${kids.map((c) => `<span class="kidchip"><span data-go="${esc(c)}">${esc(name(c))}</span><button class="xbtn" data-act="unlink" data-who="${esc(c)}" title="Remove ${esc(name(c))} from this family">✕</button></span>`).join("")}
-      <button class="pchip" data-act="addrel" data-mode="child">+ child</button></div>
-    <div id="add-slot"></div>
+    <div class="kids">${kids.map((c) => `<span class="kidchip"><span data-go="${esc(c)}">${esc(name(c))}</span>${ED(`<button class="xbtn" data-act="unlink" data-who="${esc(c)}" title="Remove ${esc(name(c))} from this family">✕</button>`)}</span>`).join("") || (S.editable ? "" : `<span class="none">None listed</span>`)}
+      ${ED(`<button class="pchip" data-act="addrel" data-mode="child">+ child</button>`)}</div>
+    ${ED(`<div id="add-slot"></div>
     <h3>Custom fields</h3>
     ${customFieldsHtml(r.extra, REL_UI_FIELDS, "rel")}
     <h3>Danger zone</h3>
     <button class="danger" data-act="delete">Delete this ${couple ? "partnership" : "family"}</button>
-    <p class="small muted">People are kept; only the link between them is removed.</p>`;
+    <p class="small muted">People are kept; only the link between them is removed.</p>`)}`;
   pane.onchange = (e) => {
     const t = e.target;
     if (t.dataset.act === "current") mutate((fam) => { fam.relationships[ri].current = t.checked; });
@@ -1393,14 +1423,14 @@ function renderPerson() {
       const others = r.partners.filter((x) => x !== id);
       return `<div class="rel-card">
         <div class="top"><span class="grow">${others.length ? "With " + others.map((o) => chip(o)).join(" ") : `<span class="muted">Single parent</span>`}${r.extra.speculative ? " " + SPEC_TAG : ""}</span>
-          ${others.length ? `<label class="check" title="Unchecked = former partner (drawn dashed)"><input type="checkbox" data-act="current" data-ri="${ri}" ${r.current ? "checked" : ""}/> current</label>` : ""}
-          <button class="xbtn" data-act="delrel" data-ri="${ri}" title="Delete this relationship (people are kept)">✕</button></div>
-        <div class="kids">${r.children.map((c) => `<span class="kidchip"><span data-go="${esc(c)}">${esc(name(c))}</span><button class="xbtn" data-act="unlink" data-ri="${ri}" data-who="${esc(c)}" title="Remove ${esc(name(c))} from this relationship">✕</button></span>`).join("")}
-          <button class="pchip" data-act="add" data-mode="child" data-ri="${ri}" title="Add a child to this relationship">+ child</button></div>
+          ${ED(`${others.length ? `<label class="check" title="Unchecked = former partner (drawn dashed)"><input type="checkbox" data-act="current" data-ri="${ri}" ${r.current ? "checked" : ""}/> current</label>` : ""}
+          <button class="xbtn" data-act="delrel" data-ri="${ri}" title="Delete this relationship (people are kept)">✕</button>`)}${!S.editable && others.length && !r.current ? `<span class="q">former</span>` : ""}</div>
+        <div class="kids">${r.children.map((c) => `<span class="kidchip"><span data-go="${esc(c)}">${esc(name(c))}</span>${ED(`<button class="xbtn" data-act="unlink" data-ri="${ri}" data-who="${esc(c)}" title="Remove ${esc(name(c))} from this relationship">✕</button>`)}</span>`).join("")}
+          ${ED(`<button class="pchip" data-act="add" data-mode="child" data-ri="${ri}" title="Add a child to this relationship">+ child</button>`)}</div>
       </div>`;
     }
     return `<div class="rel-card"><div class="top"><span class="grow">Child of ${r.partners.length ? r.partners.map((o) => chip(o)).join(" ") : '<span class="muted">unknown parents</span>'}${r.extra.speculative ? " " + SPEC_TAG : ""}</span>
-      <button class="xbtn" data-act="unlink" data-ri="${ri}" data-who="${esc(id)}" title="Remove ${esc(name(id))} from this relationship">✕</button></div></div>`;
+      ${ED(`<button class="xbtn" data-act="unlink" data-ri="${ri}" data-who="${esc(id)}" title="Remove ${esc(name(id))} from this relationship">✕</button>`)}</div></div>`;
   }).join("");
 
   const life = lifeLine(p);
@@ -1435,7 +1465,7 @@ function renderPerson() {
       <button data-act="hide" title="Hide from the tree (see Outline)">Hide</button>
       ${idx.parents(id).length ? `<button data-act="hideanc" title="Tuck away ${esc(name(id))}’s parents and everyone above (view only)">${S.hiddenAnc.has(id) ? "Show ancestors" : "Hide ancestors"}</button>` : ""}
       <button data-act="stop" title="Don’t show relatives beyond ${esc(name(id))}, seen from the focus (view only)">${S.stopAt.has(id) ? "Expand here" : "Collapse here"}</button>
-      ${f.config.origin !== id ? `<button data-act="origin" title="Write config.origin: ${esc(id)}">Set as origin</button>` : ""}
+      ${S.editable && f.config.origin !== id ? `<button data-act="origin" title="Write config.origin: ${esc(id)}">Set as origin</button>` : ""}
     </div>
     ${relHtml}
 
@@ -1447,7 +1477,7 @@ function renderPerson() {
       <dt>Children</dt><dd>${chips(idx.children(id))}</dd>
     </dl>
 
-    <h3>Edit</h3>
+    ${ED(`<h3>Edit</h3>
     <label class="field"><span>Name</span><input id="f-name" value="${esc(p.name ?? "")}" placeholder="${esc(id)}" /></label>
     <label class="field"><span>Secondary</span><input id="f-sec" value="${esc(p.secondaryName ?? "")}" placeholder="e.g. 1926–2022, 李小龍" /></label>
     <label class="field"><span>Identifier</span><input id="f-id" value="${esc(id)}" spellcheck="false" /><span class="err" id="f-id-err"></span></label>
@@ -1457,11 +1487,11 @@ function renderPerson() {
     <h4>PNG output</h4>
     <p class="small muted" style="margin:0 0 4px">Saved in the file for the PNG generator. They don’t change this view unless you turn on “Preview PNG settings” under Options.</p>
     <label class="check"><input type="checkbox" data-act="skipexp" ${f.config.skipExpansion.includes(id) ? "checked" : ""}/> <span>Don’t expand beyond this person <code class="muted">skipExpansion</code></span></label>
-    <label class="check"><input type="checkbox" data-act="skipvisit" ${f.config.skipVisit.includes(id) ? "checked" : ""}/> <span>Omit from the PNG <code class="muted">skipVisit</code></span></label>
+    <label class="check"><input type="checkbox" data-act="skipvisit" ${f.config.skipVisit.includes(id) ? "checked" : ""}/> <span>Omit from the PNG <code class="muted">skipVisit</code></span></label>`)}
 
     <h3>Relationships</h3>
     ${relCards || `<div class="none">None yet.</div>`}
-    <div class="add-row" style="margin-top:8px">
+    ${ED(`<div class="add-row" style="margin-top:8px">
       <button data-act="add" data-mode="parent">+ Parent</button>
       <button data-act="add" data-mode="partner">+ Partner</button>
       <button data-act="add" data-mode="child">+ Child</button>
@@ -1470,7 +1500,7 @@ function renderPerson() {
     <div id="add-slot"></div>
 
     <h3>Danger zone</h3>
-    <button class="danger" data-act="delete">Delete ${esc(name(id))}</button>
+    <button class="danger" data-act="delete">Delete ${esc(name(id))}</button>`)}
   `;
   bindPersonPane(pane);
   if (S.addMode) renderAddForm();
@@ -1496,7 +1526,7 @@ function overviewHtml() {
       <div><b>${f.relationships.length}</b><span>relationships</span></div>
       <div><b>${n}</b><span>separate tree${n === 1 ? "" : "s"}</span></div>
     </div>
-    <button data-act="addloose">+ Add unconnected person</button>
+    ${ED(`<button data-act="addloose">+ Add unconnected person</button>`)}
     <h3>Keys</h3>
     <ul class="keys">
       <li><kbd>/</kbd> find a person</li>
@@ -1867,7 +1897,7 @@ function renderOutline() {
   for (const cb of $$("#outline input[data-ind]")) cb.indeterminate = true;
   const nHidden = S.hidden.size;
   $("#ol-status").innerHTML = `${S.visible.size} of ${S.family.people.size} shown${nHidden ? ` · ${nHidden} hidden` : ""}${S.degree !== Infinity ? ` · limited to ${S.degree} degree${S.degree > 1 ? "s" : ""} (greyed names are out of range)` : ""}`
-    + (nHidden ? ` · <button class="link" id="ol-tosv">Save hidden as <code>skipVisit</code></button>` : "");
+    + (nHidden && S.editable ? ` · <button class="link" id="ol-tosv">Save hidden as <code>skipVisit</code></button>` : "");
   const tucked = [...S.hiddenAnc].filter((id) => S.family.people.has(id));
   const stopped = [...S.stopAt].filter((id) => S.family.people.has(id));
   if (tucked.length || stopped.length) {
@@ -1970,6 +2000,13 @@ $("#yaml-copy").onclick = async () => {
 
 window.addEventListener("resize", () => {});
 (async function boot() {
+  // Editing: on by default, off on small screens (edits there are hard to get off the device).
+  // ?edit=1 / ?edit=0 overrides.
+  {
+    const e = new URLSearchParams(location.search).get("edit");
+    S.editable = e === "1" ? true : e === "0" ? false : !window.matchMedia?.("(max-width: 820px)").matches;
+    document.body.classList.toggle("readonly", !S.editable);
+  }
   // On a phone the side panel would take half the screen; start with it closed (☰ opens it).
   // panel=closed starts it closed on any screen (a viewing-only site, say); clicking someone opens it.
   if (window.matchMedia?.("(max-width: 820px)").matches || new URLSearchParams(location.search).get("panel") === "closed") {
@@ -2013,7 +2050,7 @@ window.addEventListener("resize", () => {});
   setTab(S.tab);
   refresh();
   if (S.tab === "relate" && relPickA.id && relPickB.id && S.path) render({ frame: "fit" });
-  if (draft?.yaml) {
+  if (S.editable && draft?.yaml) {
     const ago = Math.round((Date.now() - draft.savedAt) / 60000);
     showBanner(`<span>Unsaved edits to <b>${esc(draft.fileName)}</b> from ${ago < 1 ? "just now" : ago < 120 ? ago + " min ago" : Math.round(ago / 60) + " h ago"}.</span>`, [
       ["Restore", () => { hideBanner(); loadText(draft.yaml, draft.fileName, { fromDraft: true }); }, "primary"],

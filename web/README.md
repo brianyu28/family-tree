@@ -52,7 +52,8 @@ starting view with the URL parameters under [Links](#links), e.g.
   into **−**, which hides them again (and anyone revealed from them).
 - **Small screens**: on screens 820px wide or less (phones), the side panel
   starts closed so the tree gets the whole screen, and the file and editing
-  buttons, legend and keyboard hints are hidden. Tapping someone selects
+  buttons, legend and keyboard hints are hidden. Phones are **view-only** by
+  default (see Editing). Tapping someone selects
   them and shows a one-line summary (name, years, relationship to the focus
   person) at the bottom; tap it, or **☰**, for their full details.
 - **Zoom**: scroll or pinch, or use the zoom bar in the bottom-right corner
@@ -157,7 +158,18 @@ updates every reference), and to:
 - delete them.
 
 Every change can be undone (<kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd>). Edits are also
-saved in the browser, so a reload offers to restore them. **Export YAML**
+saved in the browser, so a reload offers to restore them. But they stay on
+that device until exported. While there are changes that differ from what was
+loaded or last exported, a bar says so (with an **Export** button), and closing
+or reloading the tab asks for confirmation. This compares the tree itself, so
+undoing back to the original clears it. Mobile browsers mostly skip the close
+prompt; the bar still shows.
+
+**View-only**: on phones (≤ 820px) editing is off by default, because edits
+made there are hard to get off the device. The editing fields, add/delete
+buttons, YAML tab, file buttons and undo/redo are hidden. Add `edit=1` to the
+URL to edit anyway, or `edit=0` to make a larger screen view-only, e.g. for a
+read-only family site. **Export YAML**
 downloads the file in the same layout as the examples, keeping any extra
 fields, ready for [`main.py`](../README.md#usage). The **YAML** tab shows the live source and lets
 you edit it directly.
@@ -183,7 +195,7 @@ bookmark a view, e.g.
 (`anc` or `desc`), `deg` (`1`–`6` or `all`), `sel` (empty for nobody
 selected; otherwise the focus person is selected), `rel` (a selected
 partnership, by its position in `relationships`), `tab` (`relate`,
-`outline`, `yaml`), `a`/`b` for the Relationship tab, and `panel=closed`
+`outline`, `yaml`), `edit` (`1`/`0`, see Editing), `a`/`b` for the Relationship tab, and `panel=closed`
 to start with the side panel closed (clicking someone opens it).
 The URL is updated in place with `history.replaceState`, so clicking around
 doesn't add browser history and Back leaves the page as usual. The link
