@@ -22,6 +22,13 @@ need to reload without the cache (Safari ⌥⌘R, Chrome ⇧⌘R).
 (It needs to be served over HTTP rather than opened as a `file://` URL so it
 can read `examples/`. Files you open or drop in work either way.)
 
+**Hosting on a static site** (GitHub Pages, Cloudflare, Netlify…): those don't
+list directories, so add `examples/index.json` naming the files for the
+dropdown, e.g. `["family.yaml"]`. Without it, the viewer reads the directory
+listing that `serve.py` provides, and falls back to `example.yaml`. Link to a
+starting view with the URL parameters under [Links](#links), e.g.
+`/web/?file=family.yaml&focus=Someone&panel=closed`.
+
 ## Viewing
 
 - **Load a family**: pick any file in `examples/` from the dropdown, use
