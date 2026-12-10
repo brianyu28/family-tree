@@ -8,7 +8,14 @@
  * @typedef {{ people: Map<string, object>, relationships: Rel[], config: object, extra: object }} Family
  */
 
-const PERSON_KEYS_ORDER = ["name", "secondaryName"];
+/**
+ * Person fields the viewer understands, in the order they're written out.
+ * Only `name` and `secondaryName` are read by the PNG generator; the rest are
+ * optional extras it ignores. Any other key is kept as a custom field.
+ */
+export const PERSON_FIELDS = ["name", "secondaryName", "previousName", "maidenName", "gender", "born", "birthPlace", "died", "deathPlace", "notes"];
+/** Optional relationship fields (stored in `extra`), written after `current`. */
+export const RELATIONSHIP_FIELDS = ["married", "marriagePlace"];
 
 /** YAML turns unquoted 1908-12-04 into a Date; keep dates as the text the user wrote. */
 function plainValue(v) {
@@ -92,15 +99,16 @@ export function toPlain(f) {
   const people = {};
   for (const [id, p] of f.people) {
     const o = {};
-    for (const k of PERSON_KEYS_ORDER) if (p[k] != null && p[k] !== "") o[k] = p[k];
-    for (const [k, v] of Object.entries(p)) if (!PERSON_KEYS_ORDER.includes(k) && v !== undefined) o[k] = v;
+    for (const k of PERSON_FIELDS) if (p[k] != null && p[k] !== "") o[k] = p[k];
+    for (const [k, v] of Object.entries(p)) if (!PERSON_FIELDS.includes(k) && v !== undefined) o[k] = v;
     people[id] = o;
   }
   const relationships = f.relationships.map((r) => {
     const o = { partners: [...r.partners] };
     if (r.current === false) o.current = false;
+    for (const k of RELATIONSHIP_FIELDS) if (r.extra[k] != null && r.extra[k] !== "") o[k] = r.extra[k];
     if (r.children.length) o.children = [...r.children];
-    Object.assign(o, r.extra);
+    for (const [k, v] of Object.entries(r.extra)) if (!RELATIONSHIP_FIELDS.includes(k) && v !== undefined) o[k] = v;
     return o;
   });
   const config = {};

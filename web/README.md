@@ -85,6 +85,32 @@ shows each person's relationship to whoever is in focus.
 Terms are gender-neutral (*aunt/uncle*, *step-sibling*), since the format has
 no gender field.
 
+## Optional fields
+
+The PNG generator only reads `name` and `secondaryName`, and ignores any
+other field, so you can record more about people without breaking it. The
+viewer shows and edits these:
+
+| Field | Shown as |
+| --- | --- |
+| `born`, `died` | Dates; a years line on each box (toggle under **Options**) |
+| `birthPlace`, `deathPlace` | With the dates in the Details panel |
+| `maidenName`, `previousName` | “née …” under the name; both are searchable |
+| `gender` | Female, male or unspecified (relationship terms stay neutral) |
+| `notes` | Free text |
+| `married`, `marriagePlace` | On a relationship, in the partnership panel |
+
+Dates are free text, so they can keep whatever precision the source has:
+`"1908-12-04"`, `"1828-12"`, `"1898"`, `"1876/1877"`, `"c. 1827"`,
+`"before 1940"`. Full dates are shown as “4 Dec 1908”. Quote them in YAML;
+if you don't, the viewer converts the date back into text when loading.
+
+Any other field is a **custom field**. It's shown under *Custom fields* in
+the Details or partnership panel, where you can edit its value, rename it,
+remove it, or add a new one. Nested values (lists or maps) are shown
+read-only; edit those in the YAML tab. On export, the fields above come
+first in a fixed order, followed by custom fields in their original order.
+
 ## Partnerships
 
 Click a line to select that partnership (or a single parent's family). Its
@@ -93,6 +119,11 @@ and children. From there you can mark it current or former, add or remove a
 child or a second partner, or delete the partnership. Deleting keeps the
 people and only removes the link between them. Click a box to go back to that
 person.
+
+To record a guess, tick **Speculative**. This adds `speculative: true` to the
+relationship in the file, draws its lines dotted, tags it "guess", and the
+**Relationship** tab warns when a connection depends on it. The PNG generator
+ignores the field.
 
 ## Outline
 

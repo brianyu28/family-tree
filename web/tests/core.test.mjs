@@ -258,3 +258,20 @@ test("layout: no line passes through someone's box", () => {
     }
   }
 });
+
+test("optional fields: dates stay text, known fields are written in a fixed order, custom fields kept", () => {
+  // js-yaml turns an unquoted 1908-12-04 into a Date; it should come back as the text.
+  const { family } = M.normalize({
+    people: {
+      A: { notes: "n", custom: 7, died: new Date("1999-07-22T00:00:00Z"), name: "A", born: "1908-12-04", gender: "female", maidenName: "X" },
+      B: { name: "B" },
+    },
+    relationships: [{ children: ["A"], marriagePlace: "Brooklyn", partners: ["B"], married: new Date("1930-06-01T00:00:00Z"), note: "x" }],
+  });
+  const plain = M.toPlain(family);
+  assert.deepEqual(Object.keys(plain.people.A), ["name", "maidenName", "gender", "born", "died", "notes", "custom"]);
+  assert.equal(plain.people.A.died, "1999-07-22");
+  assert.equal(plain.people.A.custom, 7);
+  assert.deepEqual(Object.keys(plain.relationships[0]), ["partners", "married", "marriagePlace", "children", "note"]);
+  assert.equal(plain.relationships[0].married, "1930-06-01");
+});
