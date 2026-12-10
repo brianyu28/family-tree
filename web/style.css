@@ -401,3 +401,32 @@ body:not(.side-closed) #peek { display: none; }
 @media (max-width: 820px) {
   #peek { left: 10px; right: 10px; bottom: 52px; max-width: none; }
 }
+
+/* View-only mode: no editing controls */
+body.readonly #open-btn, body.readonly #new-btn, body.readonly #undo-btn, body.readonly #redo-btn,
+body.readonly #export-btn, body.readonly .tabs button[data-tab="yaml"], body.readonly #dropzone,
+body.readonly .png-opt { display: none; }
+
+/* Changes that haven't been exported yet */
+#unexported {
+  position: absolute; top: 10px; left: 50%; translate: -50% 0; z-index: 4;
+  display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px);
+  padding: 6px 8px 6px 12px; border-radius: 8px; font-size: 13px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.08);
+}
+#unexported[hidden] { display: none; }
+/* Export is a plain button until there's something to export */
+body.unexported #export-btn { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+@media (max-width: 820px) {
+  #reset-btn .reset-label { display: none; }
+  #reset-btn { padding-left: 9px; padding-right: 9px; }
+  body.unexported #export-btn { display: inline-flex; }
+  #unexported { font-size: 12px; }
+}
+
+#file-select[hidden] { display: none; }
+
+/* "Map" link next to a burial place (not .link, which is the SVG line class) */
+a.map-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }

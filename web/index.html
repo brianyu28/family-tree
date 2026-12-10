@@ -36,11 +36,12 @@
         <button id="focus-chip" class="chip focus-chip" title="Focus person — double-click any box to change"></button>
         <button id="focus-clear" class="focus-clear" title="Clear focus and show everyone" aria-label="Clear focus">×</button>
       </span>
+      <button id="reset-btn" title="Reset: back to the view this page opened with (clears the selection, highlights, search and shown/hidden relatives)" aria-label="Reset view"><span aria-hidden="true">↺</span><span class="reset-label"> Reset</span></button>
       <details class="opts">
         <summary title="View options">Options</summary>
         <div class="opts-pop">
           <label><input type="checkbox" id="opt-partner" /> Partners count as a degree</label>
-          <label title="config.skipExpansion is saved in the file for the PNG generator"><input type="checkbox" id="opt-skipexp" /> Preview PNG settings (<code>skipExpansion</code>, <code>skipVisit</code>)</label>
+          <label class="png-opt" title="config.skipExpansion is saved in the file for the PNG generator"><input type="checkbox" id="opt-skipexp" /> Preview PNG settings (<code>skipExpansion</code>, <code>skipVisit</code>)</label>
           <label><input type="checkbox" id="opt-badges" checked /> Badges for hidden relatives</label>
           <label><input type="checkbox" id="opt-lineage" checked /> Highlight the selected person’s lineage</label>
           <label><input type="checkbox" id="opt-dates" checked /> Show years on boxes</label>
@@ -52,7 +53,7 @@
     <div class="group actions">
       <button id="undo-btn" title="Undo (⌘Z)" aria-label="Undo">↶</button>
       <button id="redo-btn" title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
-      <button id="export-btn" class="primary" title="Download the tree as YAML">Export YAML</button>
+      <button id="export-btn" title="Download the tree as YAML">Export YAML</button>
       <button id="side-btn" title="Toggle side panel" aria-label="Toggle side panel">☰</button>
     </div>
   </header>
@@ -61,6 +62,10 @@
     <section id="stage">
       <svg id="svg" role="img" aria-label="Family tree diagram"></svg>
       <div id="banner" hidden></div>
+      <div id="unexported" hidden>
+        <span>Your changes are only saved on this device. Export them to keep them.</span>
+        <button id="unexported-btn" class="primary">Export</button>
+      </div>
       <div id="empty" hidden>
         <p>Nobody to show.</p>
         <p class="muted">Everyone around the focus person is hidden, or the file is empty.</p>
