@@ -856,13 +856,24 @@ async function loadUrl(url, label) {
 async function discoverExamples() {
   const sel = $("#file-select");
   let files = [];
+  // A list file, examples/index.json (["a.yaml", …]), works on any static host.
   try {
-    const res = await fetch("../examples/");
+    const res = await fetch("../examples/index.json");
     if (res.ok) {
-      const html = await res.text();
-      files = [...html.matchAll(/href="([^"?#]+\.ya?ml)"/gi)].map((m) => decodeURIComponent(m[1].split("/").pop()));
+      const list = await res.json();
+      if (Array.isArray(list)) files = list.filter((f) => typeof f === "string" && /\.ya?ml$/i.test(f));
     }
-  } catch { /* directory listing unavailable */ }
+  } catch { /* no list file */ }
+  // Otherwise read the server's directory listing (python web/serve.py provides one).
+  if (!files.length) {
+    try {
+      const res = await fetch("../examples/");
+      if (res.ok) {
+        const html = await res.text();
+        files = [...html.matchAll(/href="([^"?#]+\.ya?ml)"/gi)].map((m) => decodeURIComponent(m[1].split("/").pop()));
+      }
+    } catch { /* directory listing unavailable */ }
+  }
   if (!files.length) files = ["example.yaml"];
   files = [...new Set(files)].sort();
   sel.innerHTML = `<option value="" disabled>Examples</option>` + files.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join("");
