@@ -416,6 +416,8 @@ body.readonly #export-btn, body.readonly .tabs button[data-tab="yaml"], body.rea
   box-shadow: 0 2px 10px rgb(0 0 0 / 0.08);
 }
 #unexported[hidden] { display: none; }
+/* Export is a plain button until there's something to export */
+body.unexported #export-btn { background: var(--ink); color: var(--panel); border-color: var(--ink); }
 @media (max-width: 820px) {
   body.unexported #export-btn { display: inline-flex; }
   #unexported { font-size: 12px; }
