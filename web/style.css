@@ -426,3 +426,6 @@ body.unexported #export-btn { background: var(--ink); color: var(--panel); borde
 }
 
 #file-select[hidden] { display: none; }
+
+/* "Map" link next to a burial place (not .link, which is the SVG line class) */
+a.map-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
