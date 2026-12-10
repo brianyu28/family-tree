@@ -424,3 +424,5 @@ body.unexported #export-btn { background: var(--ink); color: var(--panel); borde
   body.unexported #export-btn { display: inline-flex; }
   #unexported { font-size: 12px; }
 }
+
+#file-select[hidden] { display: none; }
