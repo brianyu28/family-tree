@@ -899,12 +899,20 @@ async function loadUrl(url, label) {
 async function discoverExamples() {
   const sel = $("#file-select");
   let files = [];
-  // A list file, examples/index.json (["a.yaml", …]), works on any static host.
+  // A list file, examples/index.json, works on any static host. Entries are file
+  // names, or {"file": "a.yaml", "title": "Shown instead of the file name"}.
   try {
     const res = await fetch("../examples/index.json");
     if (res.ok) {
       const list = await res.json();
-      if (Array.isArray(list)) files = list.filter((f) => typeof f === "string" && /\.ya?ml$/i.test(f));
+      if (Array.isArray(list)) {
+        for (const e of list) {
+          const f = typeof e === "string" ? e : e && typeof e.file === "string" ? e.file : null;
+          if (!f || !/\.ya?ml$/i.test(f)) continue;
+          files.push(f);
+          if (e && typeof e.title === "string" && e.title.trim()) fileTitles.set(f, e.title.trim());
+        }
+      }
     }
   } catch { /* no list file */ }
   // Otherwise read the server's directory listing (python web/serve.py provides one).
@@ -919,9 +927,13 @@ async function discoverExamples() {
   }
   if (!files.length) files = ["example.yaml"];
   files = [...new Set(files)].sort();
-  sel.innerHTML = `<option value="" disabled>Examples</option>` + files.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join("");
+  sel.innerHTML = `<option value="" disabled>Examples</option>` + files.map((f) => `<option value="${esc(f)}">${esc(fileTitles.get(f) ?? f)}</option>`).join("");
   return files;
 }
+
+/** Display titles from examples/index.json, by file name. */
+const fileTitles = new Map();
+const fileTitle = () => fileTitles.get(S.fileName) ?? S.fileName;
 
 function currentYaml() {
   return M.toYaml(S.family, jsyaml.dump);
@@ -1120,7 +1132,7 @@ function renderToolbar() {
   $("#undo-btn").disabled = !S.history.length;
   $("#redo-btn").disabled = !S.future.length;
   $("#export-btn").textContent = S.dirty ? "Export YAML •" : "Export YAML";
-  document.title = `${S.dirty ? "• " : ""}${S.fileName} — Family Tree`;
+  document.title = `${S.dirty ? "• " : ""}${fileTitles.has(S.fileName) ? fileTitle() : `${S.fileName} — Family Tree`}`;
   const sel = $("#file-select");
   sel.value = [...sel.options].some((o) => o.value === S.fileName) ? S.fileName : "";
 }
@@ -1556,7 +1568,7 @@ function overviewHtml() {
     for (const k of M.distances(S.idx, id).keys()) comps.add(k);
   }
   return `${warningsHtml()}
-    <div class="p-head"><h2>${esc(S.fileName)}</h2><div class="sub">Nobody selected — click a box.</div></div>
+    <div class="p-head"><h2>${esc(fileTitle())}</h2><div class="sub">Nobody selected — click a box.</div></div>
     <div class="stats">
       <div><b>${f.people.size}</b><span>people</span></div>
       <div><b>${f.relationships.length}</b><span>relationships</span></div>

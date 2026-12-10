@@ -24,7 +24,9 @@ can read `examples/`. Files you open or drop in work either way.)
 
 **Hosting on a static site** (GitHub Pages, Cloudflare, Netlify…): those don't
 list directories, so add `examples/index.json` naming the files for the
-dropdown, e.g. `["family.yaml"]`. Without it, the viewer reads the directory
+dropdown, e.g. `["family.yaml"]`. An entry can also give a display title, used
+for the dropdown, the page title and the overview panel instead of the file
+name: `[{"file": "family.yaml", "title": "Our Family Tree"}]`. Without it, the viewer reads the directory
 listing that `serve.py` provides, and falls back to `example.yaml`. Link to a
 starting view with the URL parameters under [Links](#links), e.g.
 `/web/?file=family.yaml&focus=Someone&panel=closed`.
