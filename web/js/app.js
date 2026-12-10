@@ -928,6 +928,8 @@ async function discoverExamples() {
   if (!files.length) files = ["example.yaml"];
   files = [...new Set(files)].sort();
   sel.innerHTML = `<option value="" disabled>Examples</option>` + files.map((f) => `<option value="${esc(f)}">${esc(fileTitles.get(f) ?? f)}</option>`).join("");
+  // Nothing to choose between with a single file (e.g. a hosted family site): hide the menu.
+  sel.hidden = files.length < 2;
   return files;
 }
 
