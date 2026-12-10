@@ -697,6 +697,9 @@ function onNodeClick(e, id) {
     return;
   }
   select(id);
+  // On larger screens, picking someone opens a closed side panel so their details are
+  // discoverable. Phones keep the panel closed (it would take half the tree's space); ☰ opens it.
+  if (document.body.classList.contains("side-closed") && !window.matchMedia?.("(max-width: 820px)").matches) openSide();
 }
 
 function clearPath() {
@@ -1012,8 +1015,10 @@ function syncUrl() {
     if (S.mode !== "family") p.set("mode", S.mode);
     if (S.focus) p.set("deg", S.degree === Infinity ? "all" : String(S.degree));
     if (S.selected && S.selected !== S.focus) p.set("sel", S.selected);
+    else if (S.focus && !S.selected && !S.selRel) p.set("sel", ""); // empty = nobody selected
     if (S.selRel && S.family.relationships.includes(S.selRel)) p.set("rel", String(S.family.relationships.indexOf(S.selRel)));
     if (S.tab !== "person") p.set("tab", S.tab);
+    if (document.body.classList.contains("side-closed") && !window.matchMedia?.("(max-width: 820px)").matches) p.set("panel", "closed");
     if (S.hiddenAnc.size) p.set("hideanc", [...S.hiddenAnc].join(","));
     if (S.stopAt.size) p.set("stop", [...S.stopAt].join(","));
     if (S.tab === "relate" && relPickA.id && relPickB.id) { p.set("a", relPickA.id); p.set("b", relPickB.id); }
@@ -1070,7 +1075,11 @@ $("#opt-motion").onchange = (e) => { motion = e.target.checked; };
 $("#undo-btn").onclick = undo;
 $("#redo-btn").onclick = redo;
 $("#export-btn").onclick = exportYaml;
-$("#side-btn").onclick = () => { document.body.classList.toggle("side-closed"); };
+$("#side-btn").onclick = () => {
+  if (document.body.classList.contains("side-closed")) openSide();
+  else { document.body.classList.add("side-closed"); syncUrl(); renderPeek(); }
+};
+$("#peek").onclick = openSide;
 $("#open-btn").onclick = () => $("#file-input").click();
 $("#file-input").onchange = async (e) => {
   const file = e.target.files[0];
@@ -1143,7 +1152,32 @@ $(".tabs").addEventListener("click", (e) => {
   if (b) setTab(b.dataset.tab);
 });
 
+/** With the side panel closed, a one-line summary of the selected person; tap it for details. */
+function renderPeek() {
+  const el = $("#peek");
+  const id = S.selected;
+  const p = id && S.family?.people.get(id);
+  if (!p || !document.body.classList.contains("side-closed")) { el.hidden = true; return; }
+  const bits = [`<b>${esc(name(id))}</b>`];
+  const life = lifespan(p);
+  if (life) bits.push(esc(life));
+  if (S.focus && id !== S.focus) {
+    const terms = [...new Set(describe(S.idx, S.focus, id).terms.map((t) => t.term))];
+    if (terms.length && terms[0]) bits.push(esc(`${name(S.focus)}’s ${terms.join(", ")}`));
+  }
+  el.innerHTML = `<span class="peek-text">${bits.join(" · ")}</span><span class="peek-more" aria-hidden="true">›</span>`;
+  el.hidden = false;
+}
+
+function openSide() {
+  document.body.classList.remove("side-closed");
+  syncUrl();
+  renderPeek();
+  if (S.selected) requestAnimationFrame(() => centerOn(S.selected)); // the tree area just shrank
+}
+
 function renderSide() {
+  renderPeek();
   if (S.tab === "person") renderPerson();
   else if (S.tab === "relate") updateRelate();
   else if (S.tab === "outline") renderOutline();
@@ -1925,6 +1959,11 @@ $("#yaml-copy").onclick = async () => {
 
 window.addEventListener("resize", () => {});
 (async function boot() {
+  // On a phone the side panel would take half the screen; start with it closed (☰ opens it).
+  // panel=closed starts it closed on any screen (a viewing-only site, say); clicking someone opens it.
+  if (window.matchMedia?.("(max-width: 820px)").matches || new URLSearchParams(location.search).get("panel") === "closed") {
+    document.body.classList.add("side-closed");
+  }
   // A browser that cached an older model.js alongside this app.js would crash
   // part-way through loading; say what's wrong instead.
   if (!M.PERSON_FIELDS || !M.RELATIONSHIP_FIELDS) {
@@ -1946,7 +1985,8 @@ window.addEventListener("resize", () => {});
   else if (has(params.get("focus"))) setFocus(params.get("focus"), { frame: "auto" });
   else if (deg || S.mode !== "family") refresh({ frame: "auto" });
   const sel = params.get("sel");
-  if (has(sel)) {
+  if (sel === "") S.selected = null;
+  else if (has(sel)) {
     S.selected = sel;
     if (!computeVisible().has(sel)) S.extra.add(sel);
   }
