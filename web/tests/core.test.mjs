@@ -219,3 +219,42 @@ test("layout: in-laws' parents and siblings stay next to them", () => {
     assert.ok(Math.abs(parents - x.get(who)) <= 3.5 * slot, `${who}'s parents are above ${who}`);
   }
 });
+
+test("layout: partners with children sit beside the person; childless partners go outside", () => {
+  // Three partners: two with children, one without. A child line must never
+  // drop from beside the childless partner.
+  const f = M.normalize({
+    people: { Hub: {}, WithKids1: {}, NoKids: {}, WithKids2: {}, K1: {}, K2: {} },
+    relationships: [
+      { partners: ["WithKids1", "Hub"], current: false, children: ["K1"] },
+      { partners: ["Hub", "NoKids"] }, // listed before the second partner with children
+      { partners: ["WithKids2", "Hub"], current: false, children: ["K2"] },
+    ],
+  }).family;
+  const L = computeLayout(f, new Set(f.people.keys()), "Hub");
+  const row = L.nodes.filter((n) => n.gen === 0).sort((a, b) => a.x - b.x).map((n) => n.id);
+  const hub = row.indexOf("Hub");
+  assert.deepEqual(new Set([row[hub - 1], row[hub + 1]]), new Set(["WithKids1", "WithKids2"]), row.join(" | "));
+});
+
+test("layout: no line passes through someone's box", () => {
+  // The royal slice forces a parent→child line to skip a generation
+  // (George I of Greece sits two rows below Christian IX).
+  const f = load();
+  const L = computeLayout(f, new Set(f.people.keys()), "ElizabethII");
+  for (const l of L.links) {
+    let x = 0, y = 0;
+    for (const [, c, a, b] of l.d.matchAll(/([MVHL])([-\d.]+)(?:,([-\d.]+))?/g)) {
+      if (c === "M") { x = +a; y = +b; continue; }
+      const nx = c === "H" || c === "L" ? +a : x, ny = c === "V" ? +a : c === "L" ? +b : y;
+      for (const n of L.nodes) {
+        const inX = (v) => v > n.x - DIM.W / 2 + 1 && v < n.x + DIM.W / 2 - 1;
+        const inY = (v) => v > n.y - DIM.H / 2 + 1 && v < n.y + DIM.H / 2 - 1;
+        const vertical = x === nx && inX(x) && Math.min(y, ny) < n.y - DIM.H / 2 && Math.max(y, ny) > n.y + DIM.H / 2;
+        const horizontal = y === ny && inY(y) && Math.min(x, nx) < n.x - DIM.W / 2 && Math.max(x, nx) > n.x + DIM.W / 2;
+        assert.ok(!vertical && !horizontal, `${l.key} passes through ${n.id}`);
+      }
+      x = nx; y = ny;
+    }
+  }
+});
