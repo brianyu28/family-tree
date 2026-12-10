@@ -54,7 +54,9 @@ const S = {
 };
 S.idx = M.buildIndex(S.family);
 
-const name = (id) => M.displayName(S.family, id);
+// People with no name recorded fall back to their identifier, which only means
+// something to editors; viewers see "Name unknown".
+const name = (id) => (S.editable || S.family?.people.get(id)?.name ? M.displayName(S.family, id) : "Name unknown");
 
 // ---------------------------------------------------------------------------
 // Optional person fields (see web/README.md). Dates are free text that keep
@@ -1537,7 +1539,6 @@ function renderPerson() {
       ${p.secondaryName || nee ? `<div class="sub">${esc([p.secondaryName, nee].filter(Boolean).join(" · "))}</div>` : ""}
       ${life ? `<div class="life">${esc(life)}</div>` : ""}
       ${burialHtml(p)}
-      <code>${esc(id)}</code>
     </div>
     <div class="btn-row">
       ${id !== S.focus ? `<button data-act="focus" title="Make this person the focus (f / double-click)">Focus</button>` : `<button disabled>Focused</button>`}
