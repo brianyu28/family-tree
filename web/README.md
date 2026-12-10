@@ -41,6 +41,10 @@ starting view with the URL parameters under [Links](#links), e.g.
 - **Ancestors and descendants**: switch the **Family** menu to **Ancestors**
   (an ancestor or pedigree chart) or **Descendants** (a descendant chart,
   with partners) to show only those lines, 1–6 generations or all of them.
+- **Reset**: **↺ Reset** goes back to the view the page opened with: the
+  same focus and depth, nobody extra selected, no highlighted path or lineage,
+  hidden or revealed relatives back as they were, and the search box cleared.
+  (On a computer, <kbd>Esc</kbd> clears just the selection and highlights.)
 - **Clear focus**: the **×** on the focus chip shows everyone, with nobody's
   family given priority in the layout. Picking a number or a view refocuses
   on the selected person.

@@ -704,6 +704,29 @@ function onNodeClick(e, id) {
   if (document.body.classList.contains("side-closed") && !window.matchMedia?.("(max-width: 820px)").matches) openSide();
 }
 
+/** Back to the view the page opened with (or the file's default view if another file is open). */
+function resetView() {
+  const v = S.initialView;
+  const same = v && v.fileName === S.fileName && S.family.people.has(v.focus);
+  S.path = null;
+  S.ancestry = null;
+  S.selRel = null;
+  S.addMode = null;
+  S.hidden.clear();
+  S.hiddenAnc = new Set(same ? v.hiddenAnc : []);
+  S.stopAt = new Set(same ? v.stopAt : []);
+  resetRevealed();
+  S.focus = same ? v.focus : S.family.config.origin ?? S.family.people.keys().next().value ?? null;
+  S.mode = same ? v.mode : "family";
+  S.degree = same ? v.degree : S.family.people.size > 150 ? 3 : Infinity;
+  S.selected = same ? v.selected : S.focus;
+  $("#search").value = "";
+  searchPicker.id = null;
+  pop.hidden = true;
+  refresh({ frame: "fit" });
+  toast("View reset");
+}
+
 function clearPath() {
   if (!S.path && !S.ancestry && !S.selRel) return;
   S.path = null;
@@ -1119,6 +1142,7 @@ $("#side-btn").onclick = () => {
   else { document.body.classList.add("side-closed"); syncUrl(); renderPeek(); }
 };
 $("#peek").onclick = openSide;
+$("#reset-btn").onclick = resetView;
 $("#unexported-btn").onclick = () => exportYaml();
 $("#open-btn").onclick = () => $("#file-input").click();
 $("#file-input").onchange = async (e) => {
@@ -2049,6 +2073,8 @@ window.addEventListener("resize", () => {});
   S.booting = false;
   setTab(S.tab);
   refresh();
+  S.initialView = { fileName: S.fileName, focus: S.focus, mode: S.mode, degree: S.degree, selected: S.selected,
+    hiddenAnc: [...S.hiddenAnc], stopAt: [...S.stopAt] };
   if (S.tab === "relate" && relPickA.id && relPickB.id && S.path) render({ frame: "fit" });
   if (S.editable && draft?.yaml) {
     const ago = Math.round((Date.now() - draft.savedAt) / 60000);
