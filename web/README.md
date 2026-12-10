@@ -10,9 +10,14 @@ nothing to install or build. Serve the **repository root** (not this
 directory) and open `/web/`:
 
 ```sh
-python -m http.server 8000
+python web/serve.py
 # then visit http://localhost:8000/web/
 ```
+
+`web/serve.py` is `python -m http.server` with caching turned off, so the
+browser always picks up updated viewer files. Plain `python -m http.server`
+from the repository root also works, but after updating the viewer you may
+need to reload without the cache (Safari ⌥⌘R, Chrome ⇧⌘R).
 
 (It needs to be served over HTTP rather than opened as a `file://` URL so it
 can read `examples/`. Files you open or drop in work either way.)
@@ -26,18 +31,44 @@ can read `examples/`. Files you open or drop in work either way.)
   doesn't count as a step, so you see "William and Catherine's family" rather
   than William's alone; change this under **Options**. Partner hops can't be
   chained for free, so an ex-partner's ex-partner still costs a step.
-- **Hidden relatives**: a badge on a box counts relatives who aren't shown.
-  Click it to reveal them without changing focus.
+- **Ancestors and descendants**: switch the **Family** menu to **Ancestors**
+  (an ancestor or pedigree chart) or **Descendants** (a descendant chart,
+  with partners) to show only those lines, 1–6 generations or all of them.
+- **Clear focus**: the **×** on the focus chip shows everyone, with nobody's
+  family given priority in the layout. Picking a number or a view refocuses
+  on the selected person.
+- **Lineage**: selecting someone highlights their lines up through all their
+  ancestors and down through all their descendants. Turn this off under
+  **Options**.
+- **Hidden relatives**: a **+N** badge on a box counts relatives who aren't
+  shown. Click it to reveal them without changing focus; the badge turns
+  into **−**, which hides them again (and anyone revealed from them).
+- **Zoom**: scroll or pinch, or use the zoom bar in the bottom-right corner
+  (**−**, slider, **+**, **Fit**).
+- **Animation**: view changes animate; turn this off under **Options**
+  (**Animate changes**). It starts off if your system asks for reduced
+  motion.
 - **Find**: press <kbd>/</kbd> and type any part of a name, secondary name or
   identifier.
-- `config.skipExpansion` is respected (toggle under **Options**), and people
-  in `config.skipVisit` start out hidden.
+- **Hide ancestors / Collapse here** (Details panel) tuck parts of the tree
+  away *in this view only*. **Hide ancestors** hides a person's parents and
+  everyone above, plus relatives only connected through them (aunts,
+  cousins). Their box gets a **↑N** badge; click it to bring them back.
+  **Collapse here** stops the view expanding beyond that person (a dashed
+  **+N** badge; click to expand). The Outline lists both with one-click
+  undo, and they're kept in the URL.
+- `config.skipExpansion` and `config.skipVisit` are **PNG settings**: they're
+  edited under *PNG output* in the Details panel and saved in the file, but
+  don't change the web view unless **Preview PNG settings** is on (Options).
 
 ## Relationships
 
 The **Relationship** tab names how two people are related, in both
-directions, and highlights the shortest connection on the tree. The Person
-tab also shows each person's relationship to whoever is in focus.
+directions, and highlights it on the tree. For blood relatives it lists their
+**common ancestors** and highlights both people's lines up to them. Switch to
+**Shortest connection** to see the fewest steps between them instead (this is
+the only option for people related by partnership). The **Details** tab also
+shows each person's relationship to whoever is in focus.
 
 - Blood relatives are named from their nearest common ancestors: *great-grandparent*,
   *great-aunt/uncle*, *first cousin once removed*, *third cousin*, and *half-*
@@ -53,6 +84,15 @@ tab also shows each person's relationship to whoever is in focus.
 
 Terms are gender-neutral (*aunt/uncle*, *step-sibling*), since the format has
 no gender field.
+
+## Partnerships
+
+Click a line to select that partnership (or a single parent's family). Its
+lines and people are highlighted, and the **Details** tab shows the partners
+and children. From there you can mark it current or former, add or remove a
+child or a second partner, or delete the partnership. Deleting keeps the
+people and only removes the link between them. Click a box to go back to that
+person.
 
 ## Outline
 
@@ -87,7 +127,8 @@ you edit it directly.
 | <kbd>1</kbd>–<kbd>6</kbd>, <kbd>a</kbd> | Degrees shown (<kbd>a</kbd> = all) |
 | <kbd>f</kbd> | Focus the selected person |
 | <kbd>c</kbd> / <kbd>0</kbd> | Centre on selection / fit everything |
-| <kbd>Esc</kbd> | Clear selection and highlighted path |
+| <kbd>+</kbd> / <kbd>−</kbd> | Zoom in / out |
+| <kbd>Esc</kbd> | Clear selection and highlights |
 | <kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd> | Undo / redo |
 
 ## Links
@@ -95,8 +136,10 @@ you edit it directly.
 The address bar tracks the current view, so you can copy it to share or
 bookmark a view, e.g.
 `/web/?file=royal-extended.yaml&focus=William&deg=2&sel=Harry`. Parameters:
-`file` (a file in `examples/`), `focus`, `deg` (`1`–`6` or `all`), `sel`,
-`tab` (`relate`, `outline`, `yaml`), and `a`/`b` for the Relationship tab.
+`file` (a file in `examples/`), `focus` (empty when cleared), `mode`
+(`anc` or `desc`), `deg` (`1`–`6` or `all`), `sel`, `rel` (a selected
+partnership, by its position in `relationships`), `tab` (`relate`,
+`outline`, `yaml`), and `a`/`b` for the Relationship tab.
 The URL is updated in place with `history.replaceState`, so clicking around
 doesn't add browser history and Back leaves the page as usual. The link
 describes the view, not your edits: uploaded files and unsaved changes aren't
@@ -120,9 +163,18 @@ the PNG renderer:
   focus's side. So the focus's siblings and cousins stay together, and
   in-law families take the longer lines. Change the focus to change whose
   family gets priority.
+- Partners someone has children with sit directly beside them; childless
+  partners go further out, so a child line never drops from beside the
+  wrong partner.
 - Horizontal positions are solved iteratively. Each block is pulled toward
   its parents and children, and isotonic regression keeps boxes from
   overlapping.
+- Lines: child lines from different families run on separate lanes so they
+  never lie on top of each other. A line that has to skip a generation
+  (intermarriage can force this) is routed through a gap rather than
+  through someone's box. Each family's lines have a thin background-coloured
+  outline, so where two families' lines cross, the one on top shows a small
+  break.
 
 Families that intermarry across several generations (see the full view of
 [`royal-extended.yaml`](../examples/royal-extended.yaml)) may still have a

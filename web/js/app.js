@@ -2,7 +2,7 @@
 /* global d3, jsyaml */
 
 import * as M from "./model.js";
-import { describe, sentence } from "./kinship.js";
+import { describe, sentence, bloodRelations } from "./kinship.js";
 import { computeLayout, DIM } from "./layout.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -26,12 +26,20 @@ const S = {
   focus: null,
   selected: null,
   degree: Infinity,
+  mode: "family", // "family" (N degrees) | "anc" (N generations up) | "desc" (N generations down)
+  lineage: true, // highlight the selected person's ancestors and descendants
   partnerCost: 0,
-  respectSkipExp: true,
+  respectSkipExp: false, // "Preview PNG settings": apply config.skipExpansion / skipVisit to the view
   badges: true,
   hidden: new Set(),
+  hiddenAnc: new Set(), // view-only: people whose ancestors are tucked away ("Hide ancestors")
+  stopAt: new Set(), // view-only: people the view doesn't expand beyond ("Collapse here")
   extra: new Set(), // people revealed beyond the degree limit (badge clicks, paths, new people)
+  expanded: new Map(), // person -> Set of people their badge revealed, so it can be collapsed again
   path: null, // [{id, kind}] highlighted relationship path
+  ancestry: null, // { a, b, ids:Set } lines from two people up to their common ancestors
+  relHighlight: "ancestors", // Relationship tab: "ancestors" or "path"
+  selRel: null, // selected partnership (the relationship object itself; survives index shifts)
   tab: "person",
   visible: new Set(),
   layout: null,
@@ -50,17 +58,107 @@ const name = (id) => M.displayName(S.family, id);
 
 function computeVisible() {
   const f = S.family;
-  const blocked = S.hidden;
-  const dist = M.distances(S.idx, S.focus, {
-    maxDepth: S.degree,
-    partnerCost: S.partnerCost,
-    blocked,
-    noExpand: S.respectSkipExp ? new Set(f.config.skipExpansion) : new Set(),
-  });
-  const vis = new Set(dist.keys());
-  if (S.degree === Infinity) for (const id of f.people.keys()) if (!blocked.has(id)) vis.add(id);
+  const blocked = new Set([...S.hidden, ...ancestorsTuckedAway(), ...(S.respectSkipExp ? f.config.skipVisit : [])]);
+  const anchor = S.focus && f.people.has(S.focus) ? S.focus : f.config.origin;
+  const noExpand = new Set([...S.stopAt, ...(S.respectSkipExp ? f.config.skipExpansion : [])]);
+  let vis;
+  if (S.focus && f.people.has(S.focus) && (S.mode === "anc" || S.mode === "desc")) {
+    vis = new Set([S.focus]);
+    const step = S.mode === "anc" ? (id) => S.idx.parents(id) : (id) => S.idx.children(id);
+    let frontier = [S.focus];
+    for (let g = 0; g < S.degree && frontier.length; g++) {
+      const next = [];
+      for (const id of frontier) for (const r of step(id)) {
+        if (blocked.has(r) || vis.has(r)) continue;
+        vis.add(r);
+        if (!noExpand.has(r)) next.push(r);
+      }
+      frontier = next;
+    }
+    // A descendant chart shows partners too, so each couple's children have both parents
+    if (S.mode === "desc") for (const id of [...vis]) for (const p of S.idx.partners(id)) if (!blocked.has(p.id)) vis.add(p.id);
+  } else {
+    // Family mode, or no focus (= everyone): walk out from the focus (or config.origin)
+    const all = !S.focus || S.degree === Infinity;
+    const dist = M.distances(S.idx, anchor, {
+      maxDepth: all ? Infinity : S.degree,
+      partnerCost: S.partnerCost,
+      blocked,
+      noExpand,
+    });
+    vis = new Set(dist.keys());
+    if (all) {
+      // People in other, unconnected parts of the file are shown too
+      const connected = M.distances(S.idx, anchor);
+      for (const id of f.people.keys()) if (!connected.has(id) && !blocked.has(id)) vis.add(id);
+    }
+  }
   for (const id of S.extra) if (f.people.has(id) && !blocked.has(id)) vis.add(id);
   return vis;
+}
+
+/**
+ * Everyone hidden by "Hide ancestors": each chosen person's ancestors, plus
+ * relatives who are only connected to that person through those ancestors
+ * (aunts, cousins, the ancestors' other families).
+ */
+function ancestorsTuckedAway() {
+  const out = new Set();
+  for (const p of S.hiddenAnc) {
+    if (!S.family.people.has(p)) continue;
+    const anc = lineageOf(p).anc;
+    const before = M.distances(S.idx, p, { blocked: S.hidden });
+    const after = M.distances(S.idx, p, { blocked: new Set([...S.hidden, ...anc]) });
+    for (const a of anc) out.add(a);
+    for (const id of before.keys()) if (!after.has(id)) out.add(id);
+  }
+  return out;
+}
+
+/** Toggle "Hide ancestors" for a person; refuses if it would hide the focus person. */
+function toggleAncestors(id) {
+  if (S.hiddenAnc.has(id)) {
+    S.hiddenAnc.delete(id);
+    refresh();
+    toast(`Showing ${name(id)}’s ancestors`);
+    return;
+  }
+  S.hiddenAnc.add(id);
+  if (S.focus && S.focus !== id && ancestorsTuckedAway().has(S.focus)) {
+    S.hiddenAnc.delete(id);
+    toast(`That would hide ${name(S.focus)} (the focus). Focus on ${name(id)} first.`);
+    return;
+  }
+  refresh();
+  toast(`Hid ${name(id)}’s ancestors — click ↑ on their box to show them`);
+}
+
+function toggleStop(id) {
+  if (S.stopAt.has(id)) S.stopAt.delete(id);
+  else S.stopAt.add(id);
+  refresh();
+  toast(S.stopAt.has(id) ? `Collapsed beyond ${name(id)} — click their dashed badge to expand` : `Expanded beyond ${name(id)}`);
+}
+
+/** All ancestors and all descendants of `id` (not including `id`). */
+function lineageOf(id) {
+  const walk = (next) => {
+    const out = new Set();
+    const stack = [id];
+    while (stack.length) for (const r of next(stack.pop())) if (!out.has(r) && r !== id) { out.add(r); stack.push(r); }
+    return out;
+  };
+  return { anc: walk((x) => S.idx.parents(x)), desc: walk((x) => S.idx.children(x)) };
+}
+
+/** Which badge a box shows: open (−), anc (↑N), stop (dashed +N), png (dashed +N), more (+N) or none. */
+function badgeKind(id, n) {
+  if (!S.badges) return null;
+  if (S.expanded.has(id)) return "open";
+  if (S.hiddenAnc.has(id) && n) return "anc";
+  if (S.stopAt.has(id) && n) return "stop";
+  if (S.respectSkipExp && S.family.config.skipExpansion.includes(id) && n) return "png";
+  return n ? "more" : null;
 }
 
 function hiddenRelatives(id) {
@@ -132,11 +230,28 @@ const svg = d3.select("#svg");
 const view = svg.append("g").attr("class", "tree");
 const gLinks = view.append("g").attr("class", "links");
 const gNodes = view.append("g").attr("class", "nodes");
-const zoom = d3.zoom().scaleExtent([0.08, 2.5]).on("zoom", (e) => view.attr("transform", e.transform));
+const ZOOM_MIN = 0.08, ZOOM_MAX = 2.5;
+const zoom = d3.zoom().scaleExtent([ZOOM_MIN, ZOOM_MAX]).on("zoom", (e) => {
+  view.attr("transform", e.transform);
+  syncZoomBar(e.transform.k);
+});
 svg.call(zoom).on("dblclick.zoom", null);
 svg.on("click", (e) => { if (e.target === svg.node()) clearPath(); });
 
 let layoutCache = { key: null, L: null };
+// New boxes/lines fade in at their final spot once moving ones have settled;
+// moving ones animate position only (opacity + movement together leaves ghost
+// trails in Safari, and new boxes flying out of their relatives looked like ghosts).
+// "Animate changes" (Options); off by default when the OS asks for reduced motion.
+const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+let motion = !reduceMotion;
+const ms = (n) => (motion ? n : 0);
+const ENTER_DELAY = 300, ENTER_FADE = 220, EXIT_FADE = 120;
+/** Anything still in the view must end fully visible, even if it was mid-fade (in or out) when the view changed again. */
+function restoreOpacity(sel) {
+  sel.filter(function () { return this.style.opacity !== ""; })
+    .interrupt("fade").transition("fade").duration(ms(ENTER_FADE)).style("opacity", null);
+}
 function render({ frame = null } = {}) {
   S.visible = computeVisible();
   // Layout is the expensive part (~200 ms for a 125-person tree); selection and
@@ -145,45 +260,100 @@ function render({ frame = null } = {}) {
   if (layoutCache.key !== key) layoutCache = { key, L: computeLayout(S.family, S.visible, S.focus) };
   const L = layoutCache.L;
   S.layout = L;
-  const T = d3.transition().duration(450).ease(d3.easeCubicOut);
+  const T = d3.transition().duration(ms(450)).ease(d3.easeCubicOut);
   const pos = new Map(L.nodes.map((n) => [n.id, n]));
 
   $("#empty").hidden = L.nodes.length > 0;
 
-  // Path highlighting
-  const pathIds = new Set(S.path?.map((p) => p.id) ?? []);
+  // Relationship highlighting: either the shortest path, or both people's
+  // lines up to their common ancestors.
+  const anc_ = S.ancestry;
+  const pathIds = anc_ ? anc_.ids : new Set(S.path?.map((p) => p.id) ?? []);
   const pairs = [];
-  if (S.path) for (let i = 1; i < S.path.length; i++) pairs.push([S.path[i - 1].id, S.path[i].id]);
-  const onPath = (l) => pairs.some(([a, b]) => {
-    if (l.type === "partner") return l.ids.includes(a) && l.ids.includes(b);
-    const c = l.ids.at(-1);
-    return (c === a && l.ids.slice(0, -1).includes(b)) || (c === b && l.ids.slice(0, -1).includes(a));
-  });
-  view.classed("has-path", !!S.path && S.path.length > 1);
+  if (!anc_ && S.path) for (let i = 1; i < S.path.length; i++) pairs.push([S.path[i - 1].id, S.path[i].id]);
+  const onPath = (l) => {
+    if (anc_) {
+      const ps = l.type === "partner" ? l.ids : l.ids.slice(0, -1);
+      if (l.type === "partner") return ps.every((x) => anc_.ids.has(x));
+      return anc_.ids.has(l.ids.at(-1)) && ps.some((x) => anc_.ids.has(x));
+    }
+    return pairs.some(([a, b]) => {
+      if (l.type === "partner") return l.ids.includes(a) && l.ids.includes(b);
+      const c = l.ids.at(-1);
+      return (c === a && l.ids.slice(0, -1).includes(b)) || (c === b && l.ids.slice(0, -1).includes(a));
+    });
+  };
+  const hasPath = !!anc_ || (!!S.path && S.path.length > 1);
+  view.classed("has-path", hasPath);
 
-  // Links
-  gLinks.selectAll("path.link")
-    .data(L.links, (d) => d.key + "|" + d.d.replace(/[\d.-]+/g, "")) // re-enter when the shape changes
-    .join(
-      (enter) => enter.append("path").attr("class", "link").attr("d", (d) => d.d).style("opacity", 0)
-        .call((s) => s.transition(T).delay(150).style("opacity", 1)),
-      (update) => update.call((s) => s.transition(T).attr("d", (d) => d.d).style("opacity", 1)),
-      (exit) => exit.transition(T).duration(200).style("opacity", 0).remove()
-    )
-    .classed("dashed", (d) => d.dashed)
-    .classed("on-path", onPath);
+  // Lineage of the selected person (hidden while a relationship path is shown)
+  const showLineage = S.lineage && S.selected && S.visible.has(S.selected) && !hasPath;
+  const { anc, desc } = showLineage ? lineageOf(S.selected) : { anc: new Set(), desc: new Set() };
+  const sel = S.selected;
+  // A selected partnership highlights its own lines and people instead
+  const relIdx = S.selRel ? S.family.relationships.indexOf(S.selRel) : -1;
+  if (relIdx >= 0 && !hasPath) for (const id of [...S.selRel.partners, ...S.selRel.children]) anc.add(id);
+  const onLineage = (l) => {
+    if (relIdx >= 0) return !hasPath && l.ri === relIdx;
+    if (!showLineage) return false;
+    const kids = S.family.relationships[l.ri]?.children ?? [];
+    if (l.type === "partner") {
+      const [a, b] = l.ids;
+      const up = anc.has(a) && anc.has(b) && kids.some((c) => c === sel || anc.has(c));
+      const down = (a === sel || desc.has(a) || b === sel || desc.has(b)) && kids.some((c) => desc.has(c));
+      return up || down;
+    }
+    const c = l.ids.at(-1), ps = l.ids.slice(0, -1);
+    return ((c === sel || anc.has(c)) && ps.some((p) => anc.has(p))) || (desc.has(c) && ps.some((p) => p === sel || desc.has(p)));
+  };
+  view.classed("has-lineage", showLineage);
+
+  // Links, grouped by family (relationship). Each family's halos are drawn
+  // just before its own lines: crossings with other families get a small gap,
+  // while joins within a family stay solid.
+  const linkKey = (d) => d.key + "|" + d.d.replace(/[\d.-]+/g, ""); // re-enter when the shape changes
+  const fams = d3.groups(L.links, (d) => d.ri);
+  const famSel = gLinks.selectAll("g.fam").data(fams, (d) => d[0]).join(
+    (enter) => {
+      const g = enter.append("g").attr("class", "fam");
+      g.append("g").attr("class", "halos");
+      g.append("g").attr("class", "lines");
+      g.append("g").attr("class", "hits"); // wide invisible strokes so lines are easy to tap
+      return g;
+    },
+    (update) => update,
+    (exit) => exit.remove()
+  );
+  famSel.each(function ([, links]) {
+    const g = d3.select(this);
+    for (const [cls, layer] of [["halo", "g.halos"], ["link", "g.lines"], ["hit", "g.hits"]]) {
+      // New lines fade in where they end up, after boxes have moved; moving
+      // lines animate shape only (animating opacity and position together
+      // leaves ghost trails in Safari); removed lines go at once.
+      g.select(layer).selectAll("path." + cls).data(links, linkKey).join(
+        (enter) => enter.append("path").attr("class", cls).attr("d", (d) => d.d)
+          .call((p) => cls !== "hit" && (motion ? p.style("opacity", 0).transition("fade").delay(ENTER_DELAY).duration(ENTER_FADE).style("opacity", null) : p)),
+        (update) => update.call((p) => { p.transition(T).attr("d", (d) => d.d); restoreOpacity(p); }),
+        (exit) => exit.remove()
+      );
+    }
+    g.select("g.hits").selectAll("path.hit")
+      .on("click", (e, d) => { e.stopPropagation(); selectRel(d.ri); })
+      .on("dblclick", (e) => e.stopPropagation())
+      .selectAll("title").data((d) => [d]).join("title").text((d) => relTitle(d.ri));
+    g.select("g.lines").selectAll("path.link")
+      .classed("dashed", (d) => d.dashed)
+      .classed("on-path", onPath)
+      .classed("lineage", onLineage);
+  });
+  // Highlighted families draw on top of the rest
+  famSel.filter(function () { return !!this.querySelector(".link.on-path, .link.lineage"); }).raise();
 
   // Nodes
-  const startPos = (d) => {
-    const prev = S.prevPos.get(d.id);
-    if (prev) return prev;
-    for (const nb of S.idx.neighbors(d.id)) if (S.prevPos.has(nb.id)) return S.prevPos.get(nb.id);
-    return d;
-  };
   const nodes = gNodes.selectAll("g.node").data(L.nodes, (d) => d.id).join(
     (enter) => {
-      const g = enter.append("g").attr("class", "node")
-        .attr("transform", (d) => { const p = startPos(d); return `translate(${p.x},${p.y})`; })
+      const g = enter.append("g").attr("class", "node entering")
+        .attr("transform", (d) => `translate(${d.x},${d.y})`)
         .style("opacity", 0);
       g.append("rect").attr("class", "ring").attr("x", -DIM.W / 2 - 5).attr("y", -DIM.H / 2 - 5).attr("width", DIM.W + 10).attr("height", DIM.H + 10).attr("rx", 6);
       g.append("rect").attr("class", "box").attr("x", -DIM.W / 2).attr("y", -DIM.H / 2).attr("width", DIM.W).attr("height", DIM.H).attr("rx", 2);
@@ -194,18 +364,33 @@ function render({ frame = null } = {}) {
       b.append("title");
       g.on("click", (e, d) => onNodeClick(e, d.id))
         .on("dblclick", (e, d) => { e.preventDefault(); setFocus(d.id); });
-      b.on("click", (e, d) => { e.stopPropagation(); expand(d.id); })
+      b.on("click", (e, d) => {
+        e.stopPropagation();
+        const kind = badgeKind(d.id, hiddenRelatives(d.id));
+        if (kind === "anc") toggleAncestors(d.id);
+        else if (kind === "stop") toggleStop(d.id);
+        else if (kind === "open") collapse(d.id);
+        else expand(d.id);
+      })
         .on("dblclick", (e) => e.stopPropagation());
       return g;
     },
     (update) => update,
-    (exit) => exit.transition(T).duration(220).style("opacity", 0).remove()
+    (exit) => (motion ? exit.interrupt().interrupt("fade").transition("fade").duration(EXIT_FADE).style("opacity", 0).remove() : exit.remove())
   );
-  nodes.transition(T).attr("transform", (d) => `translate(${d.x},${d.y})`).style("opacity", 1);
+  const entering = nodes.filter(function () { return this.classList.contains("entering"); });
+  const staying = nodes.filter(function () { return !this.classList.contains("entering"); });
+  staying.transition(T).attr("transform", (d) => `translate(${d.x},${d.y})`);
+  restoreOpacity(staying);
+  // Fades run as a separately named transition so a quick second click (which
+  // starts a new move) can't cancel a fade-in halfway and leave a box invisible.
+  entering.classed("entering", false)
+    .transition("fade").delay(ms(ENTER_DELAY)).duration(ms(ENTER_FADE)).style("opacity", null);
   nodes
     .classed("focus", (d) => d.id === S.focus)
     .classed("selected", (d) => d.id === S.selected)
-    .classed("on-path", (d) => pathIds.has(d.id));
+    .classed("on-path", (d) => pathIds.has(d.id))
+    .classed("lineage", (d) => anc.has(d.id) || desc.has(d.id));
   nodes.select("g.label").each(function (d) {
     const lb = label(d.id);
     const g = d3.select(this);
@@ -215,10 +400,18 @@ function render({ frame = null } = {}) {
       .attr("y", (l) => l.subY).style("font-size", "11px").text((l) => l.sub);
   });
   nodes.each(function (d) {
-    const n = S.badges ? hiddenRelatives(d.id) : 0;
-    const b = d3.select(this).select(".badge").attr("display", n ? null : "none");
-    b.select("text").text("+" + n);
-    b.select("title").text(`${n} relative${n === 1 ? "" : "s"} not shown — click to reveal`);
+    const n = hiddenRelatives(d.id);
+    const kind = badgeKind(d.id, n);
+    const b = d3.select(this).select(".badge").attr("display", kind ? null : "none")
+      .classed("open", kind === "open").classed("anc", kind === "anc").classed("stop", kind === "stop" || kind === "png");
+    b.select("text").text({ open: "−", anc: "↑" + n, stop: "+" + n, png: "+" + n, more: "+" + n }[kind] ?? "");
+    b.select("title").text({
+      open: "Hide the relatives revealed here",
+      anc: `Ancestors hidden (${n} relative${n === 1 ? "" : "s"} not shown) — click to show them`,
+      stop: `Collapsed here (${n} relative${n === 1 ? "" : "s"} not shown) — click to expand`,
+      png: `Not expanded beyond this person: config.skipExpansion (PNG setting). Click to reveal ${n} relative${n === 1 ? "" : "s"} for now`,
+      more: `${n} relative${n === 1 ? "" : "s"} not shown — click to reveal`,
+    }[kind] ?? "");
   });
   nodes.select(".box").attr("aria-label", (d) => name(d.id));
   nodes.selectAll("title.nm").data((d) => [d]).join("title").attr("class", "nm").text((d) => name(d.id) + "\n(double-click to focus)");
@@ -235,7 +428,7 @@ function frameView(mode, pos) {
   const fitK = Math.min((width - pad * 2) / b.w, (height - pad * 2) / (b.h + 20), 1.2);
   const cur = d3.zoomTransform(svg.node());
   let t;
-  if (mode === "fit" || (mode === "auto" && fitK >= 0.55)) {
+  if (mode === "fit" || (mode === "auto" && (fitK >= 0.55 || !S.focus))) {
     t = d3.zoomIdentity.translate(width / 2, height / 2).scale(fitK).translate(-(b.x + b.w / 2), -(b.y + b.h / 2));
   } else {
     const id = mode === "auto" ? S.focus : mode;
@@ -244,13 +437,26 @@ function frameView(mode, pos) {
     const k = Math.max(cur.k, 0.7);
     t = d3.zoomIdentity.translate(width / 2, height / 2).scale(k).translate(-p.x, -p.y);
   }
-  svg.transition().duration(550).ease(d3.easeCubicInOut).call(zoom.transform, t);
+  svg.transition().duration(ms(550)).ease(d3.easeCubicInOut).call(zoom.transform, t);
 }
 
 function centerOn(id) {
   const p = S.layout?.nodes.find((n) => n.id === id);
   if (p) frameView(id, new Map([[id, p]]));
 }
+
+// Zoom bar: the slider is logarithmic so each step feels the same at any zoom.
+const zoomRange = $("#zoom-range");
+const kToRange = (k) => Math.round((1000 * Math.log(k / ZOOM_MIN)) / Math.log(ZOOM_MAX / ZOOM_MIN));
+const rangeToK = (v) => ZOOM_MIN * (ZOOM_MAX / ZOOM_MIN) ** (v / 1000);
+function syncZoomBar(k) {
+  if (document.activeElement !== zoomRange) zoomRange.value = kToRange(k);
+  $("#zoom-pct").textContent = Math.round(k * 100) + "%";
+}
+zoomRange.addEventListener("input", () => svg.call(zoom.scaleTo, rangeToK(Number(zoomRange.value))));
+$("#zoom-in").onclick = () => svg.transition().duration(ms(250)).call(zoom.scaleBy, 1.3);
+$("#zoom-out").onclick = () => svg.transition().duration(ms(250)).call(zoom.scaleBy, 1 / 1.3);
+$("#zoom-fit").onclick = () => frameView("fit");
 
 function flash(id) {
   const n = gNodes.selectAll("g.node").filter((d) => d.id === id);
@@ -272,13 +478,28 @@ function setFocus(id, { frame = "auto" } = {}) {
   if (!S.family.people.has(id)) return;
   S.focus = id;
   S.selected = id;
-  S.extra.clear();
+  resetRevealed();
   S.hidden.delete(id);
   refresh({ frame });
 }
 
+/** Clear the focus: everyone is shown and nobody's family gets layout priority. */
+function clearFocus() {
+  S.focus = null;
+  resetRevealed();
+  refresh({ frame: "fit" });
+  toast("Focus cleared — showing everyone");
+}
+
+/** Degree / mode controls need a focus; borrow the selection or config.origin. */
+function ensureFocus() {
+  if (S.focus) return;
+  S.focus = (S.selected && S.family.people.has(S.selected) ? S.selected : null) ?? S.family.config.origin ?? S.family.people.keys().next().value ?? null;
+}
+
 function select(id, { center = false } = {}) {
   S.selected = id;
+  S.selRel = null;
   S.addMode = null;
   if (S.tab !== "person" && S.tab !== "relate" && S.tab !== "outline") setTab("person");
   refresh();
@@ -299,9 +520,35 @@ function goTo(id) {
   flash(id);
 }
 
+function resetRevealed() {
+  S.extra.clear();
+  S.expanded.clear();
+}
+
+/** Badge "+N": reveal this person's hidden parents, partners and children. */
 function expand(id) {
-  for (const nb of S.idx.neighbors(id)) if (!S.hidden.has(nb.id)) S.extra.add(nb.id);
+  const revealed = new Set(S.expanded.get(id));
+  for (const nb of S.idx.neighbors(id)) {
+    if (S.hidden.has(nb.id) || S.visible.has(nb.id)) continue;
+    S.extra.add(nb.id);
+    revealed.add(nb.id);
+  }
   S.extra.add(id);
+  S.expanded.set(id, revealed);
+  refresh();
+}
+
+/** Badge "−": hide again whoever this person's badge revealed (and what they revealed in turn). */
+function collapse(id) {
+  const revealed = S.expanded.get(id) ?? new Set();
+  S.expanded.delete(id);
+  const stillWanted = (r) => [...S.expanded.values()].some((set) => set.has(r));
+  for (const r of revealed) {
+    if (stillWanted(r) || r === S.focus) continue;
+    if (S.expanded.has(r)) collapse(r);
+    S.extra.delete(r);
+    if (S.selected === r) S.selected = id;
+  }
   refresh();
 }
 
@@ -317,9 +564,33 @@ function onNodeClick(e, id) {
 }
 
 function clearPath() {
-  if (!S.path) return;
+  if (!S.path && !S.ancestry && !S.selRel) return;
   S.path = null;
+  S.ancestry = null;
+  if (S.selRel) { S.selRel = null; refresh(); return; }
   render();
+  if (S.tab === "relate") updateRelate();
+}
+
+/** Tap a line: select that partnership (or single-parent family). */
+function selectRel(ri) {
+  const r = S.family.relationships[ri];
+  if (!r) return;
+  S.selRel = r;
+  S.selected = null;
+  S.path = null;
+  S.ancestry = null;
+  S.addMode = null;
+  setTab("person");
+  refresh();
+}
+
+function relLabel(r) {
+  return r.partners.length ? r.partners.map(name).join(" & ") : "Siblings with no parents listed";
+}
+function relTitle(ri) {
+  const r = S.family.relationships[ri];
+  return r ? `${relLabel(r)}${r.partners.length > 1 && r.current === false ? " (former)" : ""} — click to select` : "";
 }
 
 function toast(msg) {
@@ -353,6 +624,8 @@ function afterFamilyChange() {
   if (!has(S.selected)) S.selected = null;
   for (const set of [S.hidden, S.extra]) for (const id of set) if (!has(id)) set.delete(id);
   if (S.path && !S.path.every((p) => has(p.id))) S.path = null;
+  if (S.ancestry && ![...S.ancestry.ids].every(has)) S.ancestry = null;
+  if (S.selRel && !S.family.relationships.includes(S.selRel)) S.selRel = null;
   if (!S.yamlDirty) S.yamlStale = true;
 }
 
@@ -365,6 +638,7 @@ function restoreSnap(s) {
   S.focus = s.focus;
   S.selected = s.selected;
   S.extra = new Set(s.extra);
+  S.expanded = new Map();
 }
 
 function undo() {
@@ -405,8 +679,10 @@ function loadText(text, fileName, { fromDraft = false } = {}) {
   S.fileParam = null;
   S.history = [];
   S.future = [];
-  S.hidden = new Set(family.config.skipVisit);
-  S.extra.clear();
+  S.hidden = new Set();
+  S.hiddenAnc = new Set();
+  S.stopAt = new Set();
+  resetRevealed();
   S.path = null;
   S.collapsed.clear();
   S.dirty = fromDraft;
@@ -596,10 +872,14 @@ function syncUrl() {
   urlTimer = setTimeout(() => {
     const p = new URLSearchParams();
     if (S.fileParam) p.set("file", S.fileParam);
-    if (S.focus) p.set("focus", S.focus);
-    p.set("deg", S.degree === Infinity ? "all" : String(S.degree));
+    p.set("focus", S.focus ?? ""); // empty = focus cleared
+    if (S.mode !== "family") p.set("mode", S.mode);
+    if (S.focus) p.set("deg", S.degree === Infinity ? "all" : String(S.degree));
     if (S.selected && S.selected !== S.focus) p.set("sel", S.selected);
+    if (S.selRel && S.family.relationships.includes(S.selRel)) p.set("rel", String(S.family.relationships.indexOf(S.selRel)));
     if (S.tab !== "person") p.set("tab", S.tab);
+    if (S.hiddenAnc.size) p.set("hideanc", [...S.hiddenAnc].join(","));
+    if (S.stopAt.size) p.set("stop", [...S.stopAt].join(","));
     if (S.tab === "relate" && relPickA.id && relPickB.id) { p.set("a", relPickA.id); p.set("b", relPickB.id); }
     const qs = p.toString();
     if (qs !== location.search.slice(1)) {
@@ -610,11 +890,18 @@ function syncUrl() {
 
 function renderToolbar() {
   syncUrl();
+  const gens = S.mode !== "family";
+  const what = { family: "step", anc: "generation up", desc: "generation down" }[S.mode];
   $("#deg-seg").innerHTML = DEGREES.map((d) => {
     const lbl = d === Infinity ? "All" : d;
-    return `<button role="radio" aria-checked="${S.degree === d}" data-deg="${d}" title="${d === Infinity ? "Everyone" : `Up to ${d} step${d > 1 ? "s" : ""} from the focus person`}">${lbl}</button>`;
+    const on = S.focus ? S.degree === d : d === Infinity;
+    const title = d === Infinity ? (gens ? "Every generation" : "Everyone") : `${d} ${what.replace(/^(\w+)/, d > 1 ? "$1s" : "$1")} from the focus person`;
+    return `<button role="radio" aria-checked="${on}" data-deg="${d}" title="${title}">${lbl}</button>`;
   }).join("");
-  $("#focus-chip").textContent = S.focus ? name(S.focus) : "—";
+  $("#mode-select").value = S.mode;
+  $("#deg-unit").textContent = !S.focus ? "— no focus:" : gens ? (S.degree === 1 ? "generation of" : "generations of") : (S.degree === 1 ? "degree from" : "degrees from");
+  $("#focus-chip").textContent = S.focus ? name(S.focus) : "everyone shown";
+  $(".focus-wrap").classList.toggle("none", !S.focus);
   $("#undo-btn").disabled = !S.history.length;
   $("#redo-btn").disabled = !S.future.length;
   $("#export-btn").textContent = S.dirty ? "Export YAML •" : "Export YAML";
@@ -627,15 +914,24 @@ $("#deg-seg").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-deg]");
   if (!b) return;
   S.degree = Number(b.dataset.deg);
+  ensureFocus();
   refresh({ frame: "auto" });
 });
-$("#focus-chip").onclick = () => { if (S.focus) { select(S.focus); centerOn(S.focus); } };
+$("#mode-select").onchange = (e) => {
+  S.mode = e.target.value;
+  ensureFocus();
+  refresh({ frame: "auto" });
+};
+$("#focus-clear").onclick = clearFocus;
+$("#focus-chip").onclick = () => { if (S.focus) { select(S.focus); centerOn(S.focus); } else if (S.selected) setFocus(S.selected); };
 $("#opt-partner").onchange = (e) => { S.partnerCost = e.target.checked ? 1 : 0; refresh({ frame: "auto" }); };
 $("#opt-skipexp").onchange = (e) => { S.respectSkipExp = e.target.checked; refresh({ frame: "auto" }); };
 $("#opt-badges").onchange = (e) => { S.badges = e.target.checked; render(); };
+$("#opt-lineage").onchange = (e) => { S.lineage = e.target.checked; render(); };
+$("#opt-motion").checked = motion;
+$("#opt-motion").onchange = (e) => { motion = e.target.checked; };
 $("#undo-btn").onclick = undo;
 $("#redo-btn").onclick = redo;
-$("#fit-btn").onclick = () => frameView("fit");
 $("#export-btn").onclick = exportYaml;
 $("#side-btn").onclick = () => { document.body.classList.toggle("side-closed"); };
 $("#open-btn").onclick = () => $("#file-input").click();
@@ -685,12 +981,14 @@ window.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "y" && !typing) { e.preventDefault(); redo(); return; }
   if (typing || mod || e.altKey) return;
   if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
-  else if (e.key === "Escape") { S.path = null; S.selected = null; refresh(); }
+  else if (e.key === "Escape") { S.path = null; S.ancestry = null; S.selected = null; S.selRel = null; refresh(); }
   else if (e.key === "f" && S.selected) setFocus(S.selected);
   else if (e.key === "0") frameView("fit");
   else if (e.key === "c" && S.selected) centerOn(S.selected);
-  else if (/^[1-6]$/.test(e.key)) { S.degree = Number(e.key); refresh({ frame: "auto" }); }
-  else if (e.key === "a") { S.degree = Infinity; refresh({ frame: "auto" }); }
+  else if (/^[1-6]$/.test(e.key)) { S.degree = Number(e.key); ensureFocus(); refresh({ frame: "auto" }); }
+  else if (e.key === "a") { S.degree = Infinity; ensureFocus(); refresh({ frame: "auto" }); }
+  else if (e.key === "+" || e.key === "=") $("#zoom-in").click();
+  else if (e.key === "-" || e.key === "_") $("#zoom-out").click();
 });
 
 // ---------------------------------------------------------------------------
@@ -721,9 +1019,120 @@ function chip(id, extra = "") {
 }
 const chips = (ids, q = () => "") => (ids.length ? ids.map((id) => chip(id, q(id))).join("") : `<span class="none">—</span>`);
 
+function renderPartnership(pane) {
+  const f = S.family;
+  const r = S.selRel;
+  const ri = f.relationships.indexOf(r);
+  const couple = r.partners.length > 1;
+  const kids = r.children;
+  pane.innerHTML = `
+    <div class="p-head">
+      <div class="kicker">${couple ? "Partnership" : r.partners.length ? "Single parent" : "Siblings"}</div>
+      <h2>${esc(relLabel(r))}</h2>
+      <div class="sub">${couple ? (r.current ? "Current" : "Former") + " · " : ""}${kids.length} child${kids.length === 1 ? "" : "ren"}</div>
+    </div>
+    <div class="btn-row">
+      <button data-act="center" title="Centre the view on this family">Centre</button>
+      ${r.partners.map((p) => `<button data-act="focus" data-who="${esc(p)}" title="Focus on ${esc(name(p))}">Focus ${esc(name(p))}</button>`).join("")}
+    </div>
+    <h3>Partners</h3>
+    <div class="kids">${r.partners.map((p) => `<span class="kidchip"><span data-go="${esc(p)}">${esc(name(p))}</span><button class="xbtn" data-act="unlink" data-who="${esc(p)}" title="Remove ${esc(name(p))} from this partnership">✕</button></span>`).join("") || `<span class="none">None listed</span>`}
+      ${r.partners.length < 2 ? `<button class="pchip" data-act="addrel" data-mode="partner">+ partner</button>` : ""}</div>
+    ${couple ? `<label class="check" style="margin-top:8px"><input type="checkbox" data-act="current" ${r.current ? "checked" : ""}/> <span>Current partnership <span class="muted small">(unchecked = former, drawn dashed)</span></span></label>` : ""}
+    <h3>Children</h3>
+    <div class="kids">${kids.map((c) => `<span class="kidchip"><span data-go="${esc(c)}">${esc(name(c))}</span><button class="xbtn" data-act="unlink" data-who="${esc(c)}" title="Remove ${esc(name(c))} from this family">✕</button></span>`).join("")}
+      <button class="pchip" data-act="addrel" data-mode="child">+ child</button></div>
+    <div id="add-slot"></div>
+    <h3>Danger zone</h3>
+    <button class="danger" data-act="delete">Delete this ${couple ? "partnership" : "family"}</button>
+    <p class="small muted">People are kept; only the link between them is removed.</p>`;
+  pane.onchange = (e) => {
+    const t = e.target;
+    if (t.dataset.act === "current") mutate((fam) => { fam.relationships[ri].current = t.checked; });
+  };
+  pane.onclick = (e) => {
+    const go = e.target.closest("[data-go]");
+    if (go) { goTo(go.dataset.go); return; }
+    const btn = e.target.closest("[data-act]");
+    if (!btn || btn.tagName === "INPUT") return;
+    const act = btn.dataset.act;
+    if (act === "center") {
+      const ids = [...r.partners, ...r.children].filter((id) => S.visible.has(id));
+      const ns = S.layout.nodes.filter((n) => ids.includes(n.id));
+      if (ns.length) centerOn(ns.reduce((best, n) => (Math.abs(n.x - avgX(ns)) < Math.abs(best.x - avgX(ns)) ? n : best)).id);
+    } else if (act === "focus") setFocus(btn.dataset.who);
+    else if (act === "unlink") mutate((fam) => M.removeFromRel(fam, fam.relationships.indexOf(r), btn.dataset.who));
+    else if (act === "addrel") renderRelAddForm(btn.dataset.mode);
+    else if (act === "delete") {
+      if (!btn.classList.contains("armed")) {
+        btn.classList.add("armed");
+        btn.textContent = "Click again to delete";
+        setTimeout(() => { if (btn.isConnected) { btn.classList.remove("armed"); btn.textContent = `Delete this ${couple ? "partnership" : "family"}`; } }, 3000);
+        return;
+      }
+      const label = relLabel(r);
+      mutate((fam) => M.removeRel(fam, fam.relationships.indexOf(r)));
+      S.selRel = null;
+      refresh();
+      toast(`Deleted ${label} (⌘Z to undo)`);
+    }
+  };
+}
+const avgX = (ns) => ns.reduce((t, n) => t + n.x, 0) / ns.length;
+
+/** Add a child or a second partner to the selected partnership. */
+function renderRelAddForm(mode) {
+  const slot = $("#add-slot");
+  const r = S.selRel;
+  slot.innerHTML = `<form class="addform" autocomplete="off">
+    <b>Add a ${mode} to ${esc(relLabel(r))}</b>
+    <div class="src">
+      <label><input type="radio" name="src" value="new" checked /> New person</label>
+      <label><input type="radio" name="src" value="existing" /> Someone in the file</label>
+    </div>
+    <div class="new-fields">
+      <input name="nm" placeholder="Full name" required />
+      <input name="sec" placeholder="Secondary name (optional)" />
+    </div>
+    <div class="existing-fields" hidden><input name="existing" placeholder="Search people…" /></div>
+    <div class="btns"><button class="primary" type="submit">Add</button><button type="button" data-cancel>Cancel</button></div>
+  </form>`;
+  const form = $("form", slot);
+  const picker = makePicker(form.existing, {});
+  form.addEventListener("change", (e) => {
+    if (e.target.name !== "src") return;
+    const existing = form.src.value === "existing";
+    $(".new-fields", form).hidden = existing;
+    $(".existing-fields", form).hidden = !existing;
+    form.nm.required = !existing;
+    (existing ? form.existing : form.nm).focus();
+  });
+  $("[data-cancel]", form).onclick = () => { slot.innerHTML = ""; };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const existing = form.src.value === "existing";
+    if (existing && !picker.id) { form.existing.focus(); toast("Pick someone from the list"); return; }
+    if (existing && [...r.partners, ...r.children].includes(picker.id)) { toast(`${name(picker.id)} is already in this family`); return; }
+    let target = null;
+    mutate((fam) => {
+      target = existing ? picker.id : M.addPerson(fam, { name: form.nm.value.trim(), secondaryName: form.sec.value.trim() });
+      const rel = fam.relationships.find((x) => x === r);
+      if (mode === "child") rel.children.push(target);
+      else rel.partners.push(target);
+    });
+    S.extra.add(target);
+    refresh();
+    flash(target);
+    toast(`Added ${name(target)}`);
+  };
+  form.nm.focus();
+}
+
 function renderPerson() {
   const pane = $("#pane-person");
   const f = S.family;
+  if (S.selRel && f.relationships.includes(S.selRel)) { renderPartnership(pane); return; }
+  pane.onchange = null;
   const id = S.selected;
   if (!id || !f.people.has(id)) {
     pane.innerHTML = overviewHtml();
@@ -742,7 +1151,7 @@ function renderPerson() {
     relHtml = `<div class="relation">
       <div>${esc(sentence(f, S.focus, id, d))}</div>
       ${details.length ? `<div class="detail">${esc(details.join(" · "))}</div>` : ""}
-      ${d.path ? `<div class="detail"><button class="link" data-act="showpath">Show path</button> · <button class="link" data-act="relate">Open in Relationship</button></div>` : ""}
+      ${d.path ? `<div class="detail"><button class="link" data-act="showpath">Show on tree</button> · <button class="link" data-act="relate">Open in Relationship</button></div>` : ""}
     </div>`;
   }
 
@@ -775,6 +1184,8 @@ function renderPerson() {
       ${id !== S.focus ? `<button data-act="focus" title="Make this person the focus (f / double-click)">Focus</button>` : `<button disabled>Focused</button>`}
       <button data-act="center" title="Centre the view (c)">Centre</button>
       <button data-act="hide" title="Hide from the tree (see Outline)">Hide</button>
+      ${idx.parents(id).length ? `<button data-act="hideanc" title="Tuck away ${esc(name(id))}’s parents and everyone above (view only)">${S.hiddenAnc.has(id) ? "Show ancestors" : "Hide ancestors"}</button>` : ""}
+      <button data-act="stop" title="Don’t show relatives beyond ${esc(name(id))}, seen from the focus (view only)">${S.stopAt.has(id) ? "Expand here" : "Collapse here"}</button>
       ${f.config.origin !== id ? `<button data-act="origin" title="Write config.origin: ${esc(id)}">Set as origin</button>` : ""}
     </div>
     ${relHtml}
@@ -792,6 +1203,8 @@ function renderPerson() {
     <label class="field"><span>Secondary</span><input id="f-sec" value="${esc(p.secondaryName ?? "")}" placeholder="e.g. 1926–2022, 李小龍" /></label>
     <label class="field"><span>Identifier</span><input id="f-id" value="${esc(id)}" spellcheck="false" /><span class="err" id="f-id-err"></span></label>
     ${extras.length ? `<div class="small muted">Other fields: ${extras.map(([k, v]) => `<code>${esc(k)}: ${esc(typeof v === "object" ? JSON.stringify(v) : v)}</code>`).join(", ")} (edit in YAML tab)</div>` : ""}
+    <h4>PNG output</h4>
+    <p class="small muted" style="margin:0 0 4px">Saved in the file for the PNG generator. They don’t change this view unless you turn on “Preview PNG settings” under Options.</p>
     <label class="check"><input type="checkbox" data-act="skipexp" ${f.config.skipExpansion.includes(id) ? "checked" : ""}/> <span>Don’t expand beyond this person <code class="muted">skipExpansion</code></span></label>
     <label class="check"><input type="checkbox" data-act="skipvisit" ${f.config.skipVisit.includes(id) ? "checked" : ""}/> <span>Omit from the PNG <code class="muted">skipVisit</code></span></label>
 
@@ -854,9 +1267,11 @@ function bindPersonPane(pane) {
     const ri = a.dataset.ri != null ? Number(a.dataset.ri) : null;
     if (act === "focus") setFocus(id);
     else if (act === "center") centerOn(id);
+    else if (act === "hideanc") toggleAncestors(id);
+    else if (act === "stop") toggleStop(id);
     else if (act === "hide") { S.hidden.add(id); S.selected = null; refresh(); toast(`Hid ${name(id)} — restore from Outline`); }
     else if (act === "origin") mutate((f) => { f.config.origin = id; });
-    else if (act === "showpath") { showPath(S.focus, id); }
+    else if (act === "showpath") { showRelation(S.focus, id); }
     else if (act === "relate") { relPickA.set(S.focus); relPickB.set(id); setTab("relate"); }
     else if (act === "delrel") mutate((f) => M.removeRel(f, ri));
     else if (act === "unlink") mutate((f) => M.removeFromRel(f, ri, a.dataset.who));
@@ -908,7 +1323,8 @@ function bindPersonPane(pane) {
         if (t.checked) list.push(id);
         f.config[key] = list;
       });
-      if (key === "skipVisit") toast(t.checked ? "Still shown here; the PNG renderer will skip them" : "Removed from skipVisit");
+      if (key === "skipVisit") toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (preview it under Options)"}` : "Removed from skipVisit");
+      else toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (preview it under Options)"}` : "Removed from skipExpansion");
     }
   };
 }
@@ -1000,16 +1416,41 @@ $("#rel-swap").onclick = () => {
   updateRelate();
 };
 
-function showPath(a, b) {
-  const d = describe(S.idx, a, b);
-  if (!d.path) { toast("No connection between them"); return; }
-  S.path = d.path;
-  // If the path leaves the current view, re-centre the view on A so the path stays connected.
-  if (d.path.some((p) => !S.visible.has(p.id)) && S.focus !== a) {
-    S.focus = a;
-    S.extra.clear();
+/**
+ * Lines from A and from B up to their nearest common ancestor(s), or null if
+ * they aren't blood relatives. When the same two people are related several
+ * ways (intermarriage), every line is included.
+ */
+function ancestryFor(a, b) {
+  if (a === b) return null;
+  const rels = bloodRelations(S.idx, a, b);
+  if (!rels.length) return null;
+  const common = [...new Set(rels.flatMap((r) => r.ancestors))];
+  const ids = new Set([a, b, ...common]);
+  for (const x of [a, b]) {
+    const up = lineageOf(x).anc;
+    for (const c of common) {
+      const down = lineageOf(c).desc;
+      for (const y of up) if (down.has(y)) ids.add(y);
+    }
   }
-  for (const p of d.path) { S.extra.add(p.id); S.hidden.delete(p.id); }
+  return { a, b, ids, common };
+}
+
+/** Highlight how A and B are connected and make sure it's all on screen. */
+function showRelation(a, b, kind = S.relHighlight) {
+  const anc = kind === "ancestors" ? ancestryFor(a, b) : null;
+  const d = anc ? null : describe(S.idx, a, b);
+  if (!anc && !d.path) { toast("No connection between them"); return; }
+  const ids = anc ? [...anc.ids] : d.path.map((p) => p.id);
+  S.ancestry = anc;
+  S.path = anc ? null : d.path;
+  // If it leaves the current view, re-centre on A so the highlight stays connected.
+  if (ids.some((id) => !S.visible.has(id)) && S.focus !== a) {
+    S.focus = a;
+    resetRevealed();
+  }
+  for (const id of ids) { S.extra.add(id); S.hidden.delete(id); }
   refresh({ frame: "fit" });
 }
 
@@ -1020,37 +1461,54 @@ function updateRelate() {
   if (S.tab !== "relate") return;
   if (!a || !b || !S.family.people.has(a) || !S.family.people.has(b)) {
     out.innerHTML = `<p class="muted">Pick two people to see how they’re related.</p>`;
-    if (S.path) { S.path = null; render(); }
+    if (S.path || S.ancestry) { S.path = null; S.ancestry = null; render(); }
     return;
   }
   const f = S.family;
   const ab = describe(S.idx, a, b);
   const ba = describe(S.idx, b, a);
+  const anc = ancestryFor(a, b);
+  const kind = anc ? S.relHighlight : "path";
   const details = [...new Set(ab.terms.map((t) => t.detail).filter(Boolean))];
   const stepWord = { parent: "parent", child: "child", partner: "partner" };
   const pathHtml = ab.path && ab.path.length > 1
     ? `<div class="path">${ab.path.map((p, i) => (i ? `<span class="step">→ ${stepWord[p.kind]} →</span>` : "") + chip(p.id)).join("")}</div>`
     : "";
+  const commonHtml = anc
+    ? `<h3>Common ancestor${anc.common.length > 1 ? "s" : ""}</h3><dl class="kin"><dt></dt><dd>${anc.common.map((c) => chip(c)).join("")}</dd></dl>`
+    : "";
   out.innerHTML = `
     <div class="relation"><div><b>${esc(sentence(f, a, b, ab))}</b></div>
       ${details.length ? `<div class="detail">${esc(details.join(" · "))}</div>` : ""}</div>
     ${a !== b ? `<div class="relation" style="border-left-color:var(--accent);background:var(--accent-soft)">${esc(sentence(f, b, a, ba))}</div>` : ""}
+    ${anc && ab.path ? `<div class="hl-choice" role="radiogroup" aria-label="What to highlight">
+        <span class="muted small">Highlight</span>
+        <div class="seg"><button role="radio" data-hl="ancestors" aria-checked="${kind === "ancestors"}" title="Both people’s lines up to where they meet">Common ancestors</button><button role="radio" data-hl="path" aria-checked="${kind === "path"}" title="The fewest steps between them">Shortest connection</button></div>
+      </div>` : ""}
+    ${commonHtml}
     ${pathHtml ? `<h3>Shortest connection (${ab.path.length - 1} step${ab.path.length === 2 ? "" : "s"})</h3>${pathHtml}` : ""}
-    <div class="btn-row">${ab.path ? `<button data-act="draw">Show on tree</button>` : ""}<button data-act="clear" ${S.path ? "" : "disabled"}>Clear highlight</button></div>`;
+    <div class="btn-row">${ab.path ? `<button data-act="draw">Show on tree</button>` : ""}<button data-act="clear" ${S.path || S.ancestry ? "" : "disabled"}>Clear highlight</button></div>`;
   out.onclick = (e) => {
     const go = e.target.closest("[data-go]");
     if (go) { goTo(go.dataset.go); setTab("relate"); return; }
+    const hl = e.target.closest("[data-hl]")?.dataset.hl;
+    if (hl) { S.relHighlight = hl; S.path = null; S.ancestry = null; updateRelate(); return; }
     const act = e.target.closest("[data-act]")?.dataset.act;
-    if (act === "draw") { showPath(a, b); updateRelate(); }
-    if (act === "clear") { S.path = null; render(); updateRelate(); }
+    if (act === "draw") { showRelation(a, b, kind); updateRelate(); }
+    if (act === "clear") { S.path = null; S.ancestry = null; render(); updateRelate(); }
   };
-  // Keep highlight in sync when both are chosen
-  if (ab.path && (!S.path || S.path[0].id !== a || S.path.at(-1).id !== b)) {
-    S.path = ab.path;
-    const missing = ab.path.some((p) => !S.visible.has(p.id));
-    if (!missing) render();
-    else out.querySelector("[data-act=clear]").disabled = false;
-  }
+  // Keep the highlight in sync with the two people (only redraw on a change)
+  const want = kind === "ancestors" ? anc : ab.path;
+  if (!want) return;
+  const current = kind === "ancestors"
+    ? S.ancestry && S.ancestry.a === a && S.ancestry.b === b
+    : !S.ancestry && S.path && S.path[0].id === a && S.path.at(-1).id === b;
+  if (current) return;
+  S.ancestry = kind === "ancestors" ? anc : null;
+  S.path = kind === "ancestors" ? null : ab.path;
+  const ids = kind === "ancestors" ? [...anc.ids] : ab.path.map((p) => p.id);
+  if (ids.every((id) => S.visible.has(id))) render();
+  out.querySelector("[data-act=clear]").disabled = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1151,8 +1609,21 @@ function renderOutline() {
   const nHidden = S.hidden.size;
   $("#ol-status").innerHTML = `${S.visible.size} of ${S.family.people.size} shown${nHidden ? ` · ${nHidden} hidden` : ""}${S.degree !== Infinity ? ` · limited to ${S.degree} degree${S.degree > 1 ? "s" : ""} (greyed names are out of range)` : ""}`
     + (nHidden ? ` · <button class="link" id="ol-tosv">Save hidden as <code>skipVisit</code></button>` : "");
+  const tucked = [...S.hiddenAnc].filter((id) => S.family.people.has(id));
+  const stopped = [...S.stopAt].filter((id) => S.family.people.has(id));
+  if (tucked.length || stopped.length) {
+    $("#ol-status").innerHTML += `<div class="ol-tucked">`
+      + tucked.map((id) => `<span>Ancestors hidden: <b>${esc(name(id))}</b> <button class="link" data-show-anc="${esc(id)}">show</button></span>`).join("")
+      + stopped.map((id) => `<span>Collapsed at <b>${esc(name(id))}</b> <button class="link" data-unstop="${esc(id)}">expand</button></span>`).join("")
+      + `</div>`;
+  }
   const tosv = $("#ol-tosv");
   if (tosv) tosv.onclick = () => { mutate((f) => { f.config.skipVisit = [...S.hidden]; }); toast(`config.skipVisit now lists ${S.hidden.size} people`); };
+  $("#ol-status").onclick = (e) => {
+    const a = e.target.closest("[data-show-anc]"), u = e.target.closest("[data-unstop]");
+    if (a) toggleAncestors(a.dataset.showAnc);
+    if (u) toggleStop(u.dataset.unstop);
+  };
 }
 
 $("#outline").addEventListener("click", (e) => {
@@ -1189,7 +1660,7 @@ $("#ol-collapse").onclick = () => {
   }
   renderOutline();
 };
-$("#ol-showall").onclick = () => { S.hidden.clear(); S.degree = Infinity; refresh({ frame: "fit" }); };
+$("#ol-showall").onclick = () => { S.hidden.clear(); S.hiddenAnc.clear(); S.stopAt.clear(); S.degree = Infinity; refresh({ frame: "fit" }); };
 
 // ---------------------------------------------------------------------------
 // YAML tab
@@ -1250,13 +1721,19 @@ window.addEventListener("resize", () => {});
   const has = (id) => id && S.family.people.has(id);
   const deg = params.get("deg");
   if (deg) S.degree = deg === "all" ? Infinity : Math.max(1, Number(deg) || 1);
-  if (has(params.get("focus"))) setFocus(params.get("focus"), { frame: "auto" });
-  else if (deg) refresh({ frame: "auto" });
+  if (["anc", "desc"].includes(params.get("mode"))) S.mode = params.get("mode");
+  if (params.get("focus") === "") { S.focus = null; refresh({ frame: "fit" }); }
+  else if (has(params.get("focus"))) setFocus(params.get("focus"), { frame: "auto" });
+  else if (deg || S.mode !== "family") refresh({ frame: "auto" });
   const sel = params.get("sel");
   if (has(sel)) {
     S.selected = sel;
     if (!computeVisible().has(sel)) S.extra.add(sel);
   }
+  const relParam = Number(params.get("rel"));
+  if (params.get("rel") !== null && S.family.relationships[relParam]) { S.selRel = S.family.relationships[relParam]; S.selected = null; }
+  for (const id of (params.get("hideanc") ?? "").split(",")) if (has(id)) S.hiddenAnc.add(id);
+  for (const id of (params.get("stop") ?? "").split(",")) if (has(id)) S.stopAt.add(id);
   if (has(params.get("a"))) relPickA.set(params.get("a"));
   if (has(params.get("b"))) relPickB.set(params.get("b"));
   const tab = params.get("tab");

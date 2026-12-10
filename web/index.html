@@ -25,16 +25,25 @@
     </div>
 
     <div class="group degrees">
-      <span class="label">Show</span>
-      <div class="seg" id="deg-seg" role="radiogroup" aria-label="Degrees from focus"></div>
-      <span class="label">degrees from</span>
-      <button id="focus-chip" class="chip focus-chip" title="Focus person — double-click any box to change"></button>
+      <select id="mode-select" aria-label="What to show" title="Family: everyone within N steps. Ancestors / Descendants: N generations up or down.">
+        <option value="family">Family</option>
+        <option value="anc">Ancestors</option>
+        <option value="desc">Descendants</option>
+      </select>
+      <div class="seg" id="deg-seg" role="radiogroup" aria-label="How far from the focus person"></div>
+      <span class="label" id="deg-unit">degrees from</span>
+      <span class="focus-wrap">
+        <button id="focus-chip" class="chip focus-chip" title="Focus person — double-click any box to change"></button>
+        <button id="focus-clear" class="focus-clear" title="Clear focus and show everyone" aria-label="Clear focus">×</button>
+      </span>
       <details class="opts">
         <summary title="View options">Options</summary>
         <div class="opts-pop">
           <label><input type="checkbox" id="opt-partner" /> Partners count as a degree</label>
-          <label><input type="checkbox" id="opt-skipexp" checked /> Respect <code>config.skipExpansion</code></label>
+          <label title="config.skipExpansion is saved in the file for the PNG generator"><input type="checkbox" id="opt-skipexp" /> Preview PNG settings (<code>skipExpansion</code>, <code>skipVisit</code>)</label>
           <label><input type="checkbox" id="opt-badges" checked /> Badges for hidden relatives</label>
+          <label><input type="checkbox" id="opt-lineage" checked /> Highlight the selected person’s lineage</label>
+          <label><input type="checkbox" id="opt-motion" checked /> Animate changes</label>
         </div>
       </details>
     </div>
@@ -42,7 +51,6 @@
     <div class="group actions">
       <button id="undo-btn" title="Undo (⌘Z)" aria-label="Undo">↶</button>
       <button id="redo-btn" title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
-      <button id="fit-btn" title="Fit tree to view (0)">Fit</button>
       <button id="export-btn" class="primary" title="Download the tree as YAML">Export YAML</button>
       <button id="side-btn" title="Toggle side panel" aria-label="Toggle side panel">☰</button>
     </div>
@@ -59,15 +67,23 @@
       <div class="legend">
         <span><svg width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" class="lg-line" /></svg> partners</span>
         <span><svg width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" class="lg-line dashed" /></svg> former</span>
-        <span><span class="lg-badge">+2</span> hidden relatives</span>
-        <span class="muted">click: select · double-click: focus</span>
+        <span><span class="lg-badge">+2</span> <span class="lg-badge open">−</span> show / hide relatives</span>
+        <span><svg width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" class="lg-line lineage" /></svg> lineage</span>
+        <span class="muted">click a box or line to select · double-click a box to focus</span>
+      </div>
+      <div class="zoombar" role="group" aria-label="Zoom">
+        <button id="zoom-out" title="Zoom out (−)" aria-label="Zoom out">−</button>
+        <input id="zoom-range" type="range" min="0" max="1000" step="1" value="500" aria-label="Zoom level" />
+        <button id="zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <span id="zoom-pct" class="pct">100%</span>
+        <button id="zoom-fit" title="Fit tree to view (0)">Fit</button>
       </div>
       <div id="toast" role="status" aria-live="polite"></div>
     </section>
 
     <aside id="side">
       <nav class="tabs" role="tablist">
-        <button role="tab" data-tab="person" class="active">Person</button>
+        <button role="tab" data-tab="person" class="active">Details</button>
         <button role="tab" data-tab="relate">Relationship</button>
         <button role="tab" data-tab="outline">Outline</button>
         <button role="tab" data-tab="yaml">YAML</button>
