@@ -46,13 +46,17 @@ const S = {
   layout: null,
   prevPos: new Map(),
   dirty: false,
+  editable: true, // false = view-only (default on phones; ?edit=0/1 overrides)
+  baseline: null, // YAML as loaded or last exported, for "unexported changes"
   addMode: null,
   collapsed: new Set(),
   yamlDirty: false,
 };
 S.idx = M.buildIndex(S.family);
 
-const name = (id) => M.displayName(S.family, id);
+// People with no name recorded fall back to their identifier, which only means
+// something to editors; viewers see "Name unknown".
+const name = (id) => (S.editable || S.family?.people.get(id)?.name ? M.displayName(S.family, id) : "Name unknown");
 
 // ---------------------------------------------------------------------------
 // Optional person fields (see web/README.md). Dates are free text that keep
@@ -67,6 +71,8 @@ const PERSON_FIELD_UI = [
   ["birthPlace", "Birth place", "text", ""],
   ["died", "Died", "date"],
   ["deathPlace", "Death place", "text", ""],
+  ["burialPlace", "Buried at", "text", "cemetery, town"],
+  ["burialPlot", "Plot", "text", "section, lot, grave"],
   ["notes", "Notes", "textarea", ""],
 ];
 const DATE_HINT = "YYYY-MM-DD, YYYY, c. 1850…";
@@ -104,6 +110,15 @@ function lifespan(p) {
   if (b) return `b. ${b}`;
   if (d) return `d. ${d}`;
   return "";
+}
+
+/** "Buried Green-Wood Cemetery, Brooklyn · Lot 16874, Grave 139 · Map" for the details panel. */
+function burialHtml(p) {
+  if (!p.burialPlace && !p.burialPlot) return "";
+  const map = p.burialPlace
+    ? ` · <a class="map-link" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.burialPlace)}" target="_blank" rel="noopener">Map</a>`
+    : "";
+  return `<div class="life">Buried ${esc([p.burialPlace, p.burialPlot].filter(Boolean).join(" · "))}${map}</div>`;
 }
 
 /** "4 Dec 1908, Brooklyn – 22 Jul 1999" for the details panel. */
@@ -185,7 +200,7 @@ function badFieldName(k, obj, builtin) {
 function computeVisible() {
   const f = S.family;
   const blocked = new Set([...S.hidden, ...ancestorsTuckedAway(), ...(S.respectSkipExp ? f.config.skipVisit : [])]);
-  const anchor = S.focus && f.people.has(S.focus) ? S.focus : f.config.origin;
+  const anchor = S.focus && f.people.has(S.focus) ? S.focus : defaultFocus();
   const noExpand = new Set([...S.stopAt, ...(S.respectSkipExp ? f.config.skipExpansion : [])]);
   let vis;
   if (S.focus && f.people.has(S.focus) && (S.mode === "anc" || S.mode === "desc")) {
@@ -243,6 +258,7 @@ function ancestorsTuckedAway() {
 
 /** Toggle "Hide ancestors" for a person; refuses if it would hide the focus person. */
 function toggleAncestors(id) {
+  S.anchor = id;
   if (S.hiddenAnc.has(id)) {
     S.hiddenAnc.delete(id);
     refresh();
@@ -252,6 +268,7 @@ function toggleAncestors(id) {
   S.hiddenAnc.add(id);
   if (S.focus && S.focus !== id && ancestorsTuckedAway().has(S.focus)) {
     S.hiddenAnc.delete(id);
+    S.anchor = null;
     toast(`That would hide ${name(S.focus)} (the focus). Focus on ${name(id)} first.`);
     return;
   }
@@ -260,6 +277,7 @@ function toggleAncestors(id) {
 }
 
 function toggleStop(id) {
+  S.anchor = id;
   if (S.stopAt.has(id)) S.stopAt.delete(id);
   else S.stopAt.add(id);
   refresh();
@@ -386,6 +404,10 @@ function restoreOpacity(sel) {
     .interrupt("fade").transition("fade").duration(ms(ENTER_FADE)).style("opacity", null);
 }
 function render({ frame = null } = {}) {
+  // Keep the person whose relatives were just shown/hidden at the same spot on screen.
+  const anchorId = S.anchor;
+  S.anchor = null;
+  const anchorOld = anchorId && !frame ? S.prevPos.get(anchorId) : null;
   S.visible = computeVisible();
   // Layout is the expensive part (~200 ms for a 125-person tree); selection and
   // highlighting don't change it, so reuse it until data, focus or visibility change.
@@ -552,6 +574,15 @@ function render({ frame = null } = {}) {
   nodes.select(".box").attr("aria-label", (d) => name(d.id));
   nodes.selectAll("title.nm").data((d) => [d]).join("title").attr("class", "nm").text((d) => name(d.id) + "\n(double-click to focus)");
 
+  if (anchorOld) {
+    const p = pos.get(anchorId);
+    if (p && (p.x !== anchorOld.x || p.y !== anchorOld.y)) {
+      // Screen position = k·(layout position) + t, so shift t by k·(old − new).
+      const t = d3.zoomTransform(svg.node()).translate(anchorOld.x - p.x, anchorOld.y - p.y);
+      if (motion) svg.transition().duration(ms(450)).ease(d3.easeCubicOut).call(zoom.transform, t);
+      else svg.call(zoom.transform, t);
+    }
+  }
   S.prevPos = new Map(L.nodes.map((n) => [n.id, { x: n.x, y: n.y }]));
   if (frame) frameView(frame, pos);
 }
@@ -627,10 +658,22 @@ function clearFocus() {
   toast("Focus cleared — showing everyone");
 }
 
-/** Degree / mode controls need a focus; borrow the selection or config.origin. */
+/**
+ * The person to fall back on when there's no focus: the focus the page was opened
+ * with (from the URL), if it's in this file; otherwise config.origin; otherwise anyone.
+ * (config.origin is a PNG-generator setting, so a URL's focus takes priority.)
+ */
+function defaultFocus() {
+  const v = S.initialView;
+  if (v && v.fileName === S.fileName && v.focus && S.family.people.has(v.focus)) return v.focus;
+  const o = S.family.config.origin;
+  return (o && S.family.people.has(o) ? o : null) ?? S.family.people.keys().next().value ?? null;
+}
+
+/** Degree / mode controls need a focus; borrow the selection or the default focus. */
 function ensureFocus() {
   if (S.focus) return;
-  S.focus = (S.selected && S.family.people.has(S.selected) ? S.selected : null) ?? S.family.config.origin ?? S.family.people.keys().next().value ?? null;
+  S.focus = (S.selected && S.family.people.has(S.selected) ? S.selected : null) ?? defaultFocus();
 }
 
 function select(id, { center = false } = {}) {
@@ -663,6 +706,7 @@ function resetRevealed() {
 
 /** Badge "+N": reveal this person's hidden parents, partners and children. */
 function expand(id) {
+  S.anchor = id;
   const revealed = new Set(S.expanded.get(id));
   for (const nb of S.idx.neighbors(id)) {
     if (S.hidden.has(nb.id) || S.visible.has(nb.id)) continue;
@@ -676,6 +720,7 @@ function expand(id) {
 
 /** Badge "−": hide again whoever this person's badge revealed (and what they revealed in turn). */
 function collapse(id) {
+  S.anchor ??= id; // collapse() recurses; keep the person that was clicked
   const revealed = S.expanded.get(id) ?? new Set();
   S.expanded.delete(id);
   const stillWanted = (r) => [...S.expanded.values()].some((set) => set.has(r));
@@ -700,6 +745,29 @@ function onNodeClick(e, id) {
   // On larger screens, picking someone opens a closed side panel so their details are
   // discoverable. Phones keep the panel closed (it would take half the tree's space); ☰ opens it.
   if (document.body.classList.contains("side-closed") && !window.matchMedia?.("(max-width: 820px)").matches) openSide();
+}
+
+/** Back to the view the page opened with (or the file's default view if another file is open). */
+function resetView() {
+  const v = S.initialView;
+  const same = v && v.fileName === S.fileName && S.family.people.has(v.focus);
+  S.path = null;
+  S.ancestry = null;
+  S.selRel = null;
+  S.addMode = null;
+  S.hidden.clear();
+  S.hiddenAnc = new Set(same ? v.hiddenAnc : []);
+  S.stopAt = new Set(same ? v.stopAt : []);
+  resetRevealed();
+  S.focus = same ? v.focus : defaultFocus();
+  S.mode = same ? v.mode : "family";
+  S.degree = same ? v.degree : S.family.people.size > 150 ? 3 : Infinity;
+  S.selected = same ? v.selected : S.focus;
+  $("#search").value = "";
+  searchPicker.id = null;
+  pop.hidden = true;
+  refresh({ frame: "fit" });
+  toast("View reset");
 }
 
 function clearPath() {
@@ -740,8 +808,12 @@ function toast(msg) {
   toast.t = setTimeout(() => t.classList.remove("show"), 2200);
 }
 
+/** Markup only shown when editing is allowed. */
+const ED = (html) => (S.editable ? html : "");
+
 /** Apply an edit with undo support. */
 function mutate(fn, { reveal = [] } = {}) {
+  if (!S.editable) return;
   S.history.push(snap());
   if (S.history.length > 200) S.history.shift();
   S.future = [];
@@ -759,7 +831,7 @@ function afterFamilyChange() {
   S.idx = M.buildIndex(S.family);
   labelCache.clear();
   const has = (id) => id && S.family.people.has(id);
-  if (!has(S.focus)) S.focus = S.family.config.origin ?? S.family.people.keys().next().value ?? null;
+  if (S.focus && !has(S.focus)) S.focus = defaultFocus();
   if (!has(S.selected)) S.selected = null;
   for (const set of [S.hidden, S.extra]) for (const id of set) if (!has(id)) set.delete(id);
   if (S.path && !S.path.every((p) => has(p.id))) S.path = null;
@@ -781,7 +853,7 @@ function restoreSnap(s) {
 }
 
 function undo() {
-  if (!S.history.length) return;
+  if (!S.editable || !S.history.length) return;
   S.future.push(snap());
   restoreSnap(S.history.pop());
   afterFamilyChange();
@@ -790,7 +862,7 @@ function undo() {
   toast("Undone");
 }
 function redo() {
-  if (!S.future.length) return;
+  if (!S.editable || !S.future.length) return;
   S.history.push(snap());
   restoreSnap(S.future.pop());
   afterFamilyChange();
@@ -832,6 +904,8 @@ function loadText(text, fileName, { fromDraft = false } = {}) {
   S.degree = family.people.size > 150 ? 3 : Infinity;
   S.prevPos = new Map();
   if (!fromDraft) localStorageSafe.remove(DRAFT_KEY);
+  if (!fromDraft || S.baseline == null) S.baseline = currentYaml();
+  updateUnexported();
   refresh();
   requestAnimationFrame(() => frameView("fit"));
   relPickA.set(S.focus);
@@ -856,18 +930,43 @@ async function loadUrl(url, label) {
 async function discoverExamples() {
   const sel = $("#file-select");
   let files = [];
+  // A list file, examples/index.json, works on any static host. Entries are file
+  // names, or {"file": "a.yaml", "title": "Shown instead of the file name"}.
   try {
-    const res = await fetch("../examples/");
+    const res = await fetch("../examples/index.json");
     if (res.ok) {
-      const html = await res.text();
-      files = [...html.matchAll(/href="([^"?#]+\.ya?ml)"/gi)].map((m) => decodeURIComponent(m[1].split("/").pop()));
+      const list = await res.json();
+      if (Array.isArray(list)) {
+        for (const e of list) {
+          const f = typeof e === "string" ? e : e && typeof e.file === "string" ? e.file : null;
+          if (!f || !/\.ya?ml$/i.test(f)) continue;
+          files.push(f);
+          if (e && typeof e.title === "string" && e.title.trim()) fileTitles.set(f, e.title.trim());
+        }
+      }
     }
-  } catch { /* directory listing unavailable */ }
+  } catch { /* no list file */ }
+  // Otherwise read the server's directory listing (python web/serve.py provides one).
+  if (!files.length) {
+    try {
+      const res = await fetch("../examples/");
+      if (res.ok) {
+        const html = await res.text();
+        files = [...html.matchAll(/href="([^"?#]+\.ya?ml)"/gi)].map((m) => decodeURIComponent(m[1].split("/").pop()));
+      }
+    } catch { /* directory listing unavailable */ }
+  }
   if (!files.length) files = ["example.yaml"];
   files = [...new Set(files)].sort();
-  sel.innerHTML = `<option value="" disabled>Examples</option>` + files.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join("");
+  sel.innerHTML = `<option value="" disabled>Examples</option>` + files.map((f) => `<option value="${esc(f)}">${esc(fileTitles.get(f) ?? f)}</option>`).join("");
+  // Nothing to choose between with a single file (e.g. a hosted family site): hide the menu.
+  sel.hidden = files.length < 2;
   return files;
 }
+
+/** Display titles from examples/index.json, by file name. */
+const fileTitles = new Map();
+const fileTitle = () => fileTitles.get(S.fileName) ?? S.fileName;
 
 function currentYaml() {
   return M.toYaml(S.family, jsyaml.dump);
@@ -883,7 +982,24 @@ function exportYaml() {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast(`Downloaded ${a.download}`);
+  S.baseline = currentYaml();
+  updateUnexported();
 }
+
+/** True if exporting now would produce something different from what was loaded or last exported. */
+function hasUnexported() {
+  return S.editable && S.family && S.baseline != null && currentYaml() !== S.baseline;
+}
+function updateUnexported() {
+  const on = hasUnexported();
+  document.body.classList.toggle("unexported", on);
+  $("#unexported").hidden = !on;
+}
+// Leaving with changes that were never exported: the browser shows its own "Leave site?" prompt.
+// (Mobile Safari mostly ignores this; the reminder bar covers phones.)
+window.addEventListener("beforeunload", (e) => {
+  if (hasUnexported()) { e.preventDefault(); e.returnValue = ""; }
+});
 
 const localStorageSafe = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
@@ -892,6 +1008,7 @@ const localStorageSafe = {
 };
 function saveDraft() {
   localStorageSafe.set(DRAFT_KEY, { fileName: S.fileName, yaml: currentYaml(), savedAt: Date.now() });
+  updateUnexported();
 }
 
 function showBanner(html, buttons = []) {
@@ -1018,6 +1135,8 @@ function syncUrl() {
     else if (S.focus && !S.selected && !S.selRel) p.set("sel", ""); // empty = nobody selected
     if (S.selRel && S.family.relationships.includes(S.selRel)) p.set("rel", String(S.family.relationships.indexOf(S.selRel)));
     if (S.tab !== "person") p.set("tab", S.tab);
+    const editParam = new URLSearchParams(location.search).get("edit");
+    if (editParam === "0" || editParam === "1") p.set("edit", editParam);
     if (document.body.classList.contains("side-closed") && !window.matchMedia?.("(max-width: 820px)").matches) p.set("panel", "closed");
     if (S.hiddenAnc.size) p.set("hideanc", [...S.hiddenAnc].join(","));
     if (S.stopAt.size) p.set("stop", [...S.stopAt].join(","));
@@ -1046,7 +1165,7 @@ function renderToolbar() {
   $("#undo-btn").disabled = !S.history.length;
   $("#redo-btn").disabled = !S.future.length;
   $("#export-btn").textContent = S.dirty ? "Export YAML •" : "Export YAML";
-  document.title = `${S.dirty ? "• " : ""}${S.fileName} — Family Tree`;
+  document.title = `${S.dirty ? "• " : ""}${fileTitles.has(S.fileName) ? fileTitle() : `${S.fileName} — Family Tree`}`;
   const sel = $("#file-select");
   sel.value = [...sel.options].some((o) => o.value === S.fileName) ? S.fileName : "";
 }
@@ -1080,6 +1199,8 @@ $("#side-btn").onclick = () => {
   else { document.body.classList.add("side-closed"); syncUrl(); renderPeek(); }
 };
 $("#peek").onclick = openSide;
+$("#reset-btn").onclick = resetView;
+$("#unexported-btn").onclick = () => exportYaml();
 $("#open-btn").onclick = () => $("#file-input").click();
 $("#file-input").onchange = async (e) => {
   const file = e.target.files[0];
@@ -1141,6 +1262,7 @@ window.addEventListener("keydown", (e) => {
 // Side panel
 
 function setTab(tab) {
+  if (!S.editable && tab === "yaml") tab = "person";
   S.tab = tab;
   for (const b of $$(".tabs button")) b.classList.toggle("active", b.dataset.tab === tab);
   for (const p of $$(".pane")) p.hidden = p.id !== "pane-" + tab;
@@ -1208,21 +1330,21 @@ function renderPartnership(pane) {
       ${r.partners.map((p) => `<button data-act="focus" data-who="${esc(p)}" title="Focus on ${esc(name(p))}">Focus ${esc(name(p))}</button>`).join("")}
     </div>
     <h3>Partners</h3>
-    <div class="kids">${r.partners.map((p) => `<span class="kidchip"><span data-go="${esc(p)}">${esc(name(p))}</span><button class="xbtn" data-act="unlink" data-who="${esc(p)}" title="Remove ${esc(name(p))} from this partnership">✕</button></span>`).join("") || `<span class="none">None listed</span>`}
-      ${r.partners.length < 2 ? `<button class="pchip" data-act="addrel" data-mode="partner">+ partner</button>` : ""}</div>
-    ${couple ? `<label class="check" style="margin-top:8px"><input type="checkbox" data-act="current" ${r.current ? "checked" : ""}/> <span>Current partnership <span class="muted small">(unchecked = former, drawn dashed)</span></span></label>
+    <div class="kids">${r.partners.map((p) => `<span class="kidchip"><span data-go="${esc(p)}">${esc(name(p))}</span>${ED(`<button class="xbtn" data-act="unlink" data-who="${esc(p)}" title="Remove ${esc(name(p))} from this partnership">✕</button>`)}</span>`).join("") || `<span class="none">None listed</span>`}
+      ${ED(r.partners.length < 2 ? `<button class="pchip" data-act="addrel" data-mode="partner">+ partner</button>` : "")}</div>
+    ${S.editable && couple ? `<label class="check" style="margin-top:8px"><input type="checkbox" data-act="current" ${r.current ? "checked" : ""}/> <span>Current partnership <span class="muted small">(unchecked = former, drawn dashed)</span></span></label>
     <label class="field"><span>Married</span><input data-rfield="married" value="${esc(r.extra.married ?? "")}" placeholder="${DATE_HINT}" spellcheck="false" /></label>
     <label class="field"><span>Place</span><input data-rfield="marriagePlace" value="${esc(r.extra.marriagePlace ?? "")}" /></label>` : ""}
-    <label class="check" style="margin-top:8px"><input type="checkbox" data-act="speculative" ${r.extra.speculative ? "checked" : ""}/> <span>Speculative <span class="muted small">(a guess, not confirmed; drawn dotted)</span></span></label>
+    ${ED(`<label class="check" style="margin-top:8px"><input type="checkbox" data-act="speculative" ${r.extra.speculative ? "checked" : ""}/> <span>Speculative <span class="muted small">(a guess, not confirmed; drawn dotted)</span></span></label>`)}
     <h3>Children</h3>
-    <div class="kids">${kids.map((c) => `<span class="kidchip"><span data-go="${esc(c)}">${esc(name(c))}</span><button class="xbtn" data-act="unlink" data-who="${esc(c)}" title="Remove ${esc(name(c))} from this family">✕</button></span>`).join("")}
-      <button class="pchip" data-act="addrel" data-mode="child">+ child</button></div>
-    <div id="add-slot"></div>
+    <div class="kids">${kids.map((c) => `<span class="kidchip"><span data-go="${esc(c)}">${esc(name(c))}</span>${ED(`<button class="xbtn" data-act="unlink" data-who="${esc(c)}" title="Remove ${esc(name(c))} from this family">✕</button>`)}</span>`).join("") || (S.editable ? "" : `<span class="none">None listed</span>`)}
+      ${ED(`<button class="pchip" data-act="addrel" data-mode="child">+ child</button>`)}</div>
+    ${ED(`<div id="add-slot"></div>
     <h3>Custom fields</h3>
     ${customFieldsHtml(r.extra, REL_UI_FIELDS, "rel")}
     <h3>Danger zone</h3>
     <button class="danger" data-act="delete">Delete this ${couple ? "partnership" : "family"}</button>
-    <p class="small muted">People are kept; only the link between them is removed.</p>`;
+    <p class="small muted">People are kept; only the link between them is removed.</p>`)}`;
   pane.onchange = (e) => {
     const t = e.target;
     if (t.dataset.act === "current") mutate((fam) => { fam.relationships[ri].current = t.checked; });
@@ -1382,14 +1504,14 @@ function renderPerson() {
       const others = r.partners.filter((x) => x !== id);
       return `<div class="rel-card">
         <div class="top"><span class="grow">${others.length ? "With " + others.map((o) => chip(o)).join(" ") : `<span class="muted">Single parent</span>`}${r.extra.speculative ? " " + SPEC_TAG : ""}</span>
-          ${others.length ? `<label class="check" title="Unchecked = former partner (drawn dashed)"><input type="checkbox" data-act="current" data-ri="${ri}" ${r.current ? "checked" : ""}/> current</label>` : ""}
-          <button class="xbtn" data-act="delrel" data-ri="${ri}" title="Delete this relationship (people are kept)">✕</button></div>
-        <div class="kids">${r.children.map((c) => `<span class="kidchip"><span data-go="${esc(c)}">${esc(name(c))}</span><button class="xbtn" data-act="unlink" data-ri="${ri}" data-who="${esc(c)}" title="Remove ${esc(name(c))} from this relationship">✕</button></span>`).join("")}
-          <button class="pchip" data-act="add" data-mode="child" data-ri="${ri}" title="Add a child to this relationship">+ child</button></div>
+          ${ED(`${others.length ? `<label class="check" title="Unchecked = former partner (drawn dashed)"><input type="checkbox" data-act="current" data-ri="${ri}" ${r.current ? "checked" : ""}/> current</label>` : ""}
+          <button class="xbtn" data-act="delrel" data-ri="${ri}" title="Delete this relationship (people are kept)">✕</button>`)}${!S.editable && others.length && !r.current ? `<span class="q">former</span>` : ""}</div>
+        <div class="kids">${r.children.map((c) => `<span class="kidchip"><span data-go="${esc(c)}">${esc(name(c))}</span>${ED(`<button class="xbtn" data-act="unlink" data-ri="${ri}" data-who="${esc(c)}" title="Remove ${esc(name(c))} from this relationship">✕</button>`)}</span>`).join("")}
+          ${ED(`<button class="pchip" data-act="add" data-mode="child" data-ri="${ri}" title="Add a child to this relationship">+ child</button>`)}</div>
       </div>`;
     }
     return `<div class="rel-card"><div class="top"><span class="grow">Child of ${r.partners.length ? r.partners.map((o) => chip(o)).join(" ") : '<span class="muted">unknown parents</span>'}${r.extra.speculative ? " " + SPEC_TAG : ""}</span>
-      <button class="xbtn" data-act="unlink" data-ri="${ri}" data-who="${esc(id)}" title="Remove ${esc(name(id))} from this relationship">✕</button></div></div>`;
+      ${ED(`<button class="xbtn" data-act="unlink" data-ri="${ri}" data-who="${esc(id)}" title="Remove ${esc(name(id))} from this relationship">✕</button>`)}</div></div>`;
   }).join("");
 
   const life = lifeLine(p);
@@ -1416,7 +1538,7 @@ function renderPerson() {
       <h2>${esc(name(id))}</h2>
       ${p.secondaryName || nee ? `<div class="sub">${esc([p.secondaryName, nee].filter(Boolean).join(" · "))}</div>` : ""}
       ${life ? `<div class="life">${esc(life)}</div>` : ""}
-      <code>${esc(id)}</code>
+      ${burialHtml(p)}
     </div>
     <div class="btn-row">
       ${id !== S.focus ? `<button data-act="focus" title="Make this person the focus (f / double-click)">Focus</button>` : `<button disabled>Focused</button>`}
@@ -1424,7 +1546,7 @@ function renderPerson() {
       <button data-act="hide" title="Hide from the tree (see Outline)">Hide</button>
       ${idx.parents(id).length ? `<button data-act="hideanc" title="Tuck away ${esc(name(id))}’s parents and everyone above (view only)">${S.hiddenAnc.has(id) ? "Show ancestors" : "Hide ancestors"}</button>` : ""}
       <button data-act="stop" title="Don’t show relatives beyond ${esc(name(id))}, seen from the focus (view only)">${S.stopAt.has(id) ? "Expand here" : "Collapse here"}</button>
-      ${f.config.origin !== id ? `<button data-act="origin" title="Write config.origin: ${esc(id)}">Set as origin</button>` : ""}
+      ${S.editable && f.config.origin !== id ? `<button data-act="origin" title="Write config.origin: ${esc(id)}">Set as origin</button>` : ""}
     </div>
     ${relHtml}
 
@@ -1436,7 +1558,7 @@ function renderPerson() {
       <dt>Children</dt><dd>${chips(idx.children(id))}</dd>
     </dl>
 
-    <h3>Edit</h3>
+    ${ED(`<h3>Edit</h3>
     <label class="field"><span>Name</span><input id="f-name" value="${esc(p.name ?? "")}" placeholder="${esc(id)}" /></label>
     <label class="field"><span>Secondary</span><input id="f-sec" value="${esc(p.secondaryName ?? "")}" placeholder="e.g. 1926–2022, 李小龍" /></label>
     <label class="field"><span>Identifier</span><input id="f-id" value="${esc(id)}" spellcheck="false" /><span class="err" id="f-id-err"></span></label>
@@ -1446,11 +1568,11 @@ function renderPerson() {
     <h4>PNG output</h4>
     <p class="small muted" style="margin:0 0 4px">Saved in the file for the PNG generator. They don’t change this view unless you turn on “Preview PNG settings” under Options.</p>
     <label class="check"><input type="checkbox" data-act="skipexp" ${f.config.skipExpansion.includes(id) ? "checked" : ""}/> <span>Don’t expand beyond this person <code class="muted">skipExpansion</code></span></label>
-    <label class="check"><input type="checkbox" data-act="skipvisit" ${f.config.skipVisit.includes(id) ? "checked" : ""}/> <span>Omit from the PNG <code class="muted">skipVisit</code></span></label>
+    <label class="check"><input type="checkbox" data-act="skipvisit" ${f.config.skipVisit.includes(id) ? "checked" : ""}/> <span>Omit from the PNG <code class="muted">skipVisit</code></span></label>`)}
 
     <h3>Relationships</h3>
     ${relCards || `<div class="none">None yet.</div>`}
-    <div class="add-row" style="margin-top:8px">
+    ${ED(`<div class="add-row" style="margin-top:8px">
       <button data-act="add" data-mode="parent">+ Parent</button>
       <button data-act="add" data-mode="partner">+ Partner</button>
       <button data-act="add" data-mode="child">+ Child</button>
@@ -1459,7 +1581,7 @@ function renderPerson() {
     <div id="add-slot"></div>
 
     <h3>Danger zone</h3>
-    <button class="danger" data-act="delete">Delete ${esc(name(id))}</button>
+    <button class="danger" data-act="delete">Delete ${esc(name(id))}</button>`)}
   `;
   bindPersonPane(pane);
   if (S.addMode) renderAddForm();
@@ -1479,13 +1601,13 @@ function overviewHtml() {
     for (const k of M.distances(S.idx, id).keys()) comps.add(k);
   }
   return `${warningsHtml()}
-    <div class="p-head"><h2>${esc(S.fileName)}</h2><div class="sub">Nobody selected — click a box.</div></div>
+    <div class="p-head"><h2>${esc(fileTitle())}</h2><div class="sub">Nobody selected — click a box.</div></div>
     <div class="stats">
       <div><b>${f.people.size}</b><span>people</span></div>
       <div><b>${f.relationships.length}</b><span>relationships</span></div>
       <div><b>${n}</b><span>separate tree${n === 1 ? "" : "s"}</span></div>
     </div>
-    <button data-act="addloose">+ Add unconnected person</button>
+    ${ED(`<button data-act="addloose">+ Add unconnected person</button>`)}
     <h3>Keys</h3>
     <ul class="keys">
       <li><kbd>/</kbd> find a person</li>
@@ -1856,7 +1978,7 @@ function renderOutline() {
   for (const cb of $$("#outline input[data-ind]")) cb.indeterminate = true;
   const nHidden = S.hidden.size;
   $("#ol-status").innerHTML = `${S.visible.size} of ${S.family.people.size} shown${nHidden ? ` · ${nHidden} hidden` : ""}${S.degree !== Infinity ? ` · limited to ${S.degree} degree${S.degree > 1 ? "s" : ""} (greyed names are out of range)` : ""}`
-    + (nHidden ? ` · <button class="link" id="ol-tosv">Save hidden as <code>skipVisit</code></button>` : "");
+    + (nHidden && S.editable ? ` · <button class="link" id="ol-tosv">Save hidden as <code>skipVisit</code></button>` : "");
   const tucked = [...S.hiddenAnc].filter((id) => S.family.people.has(id));
   const stopped = [...S.stopAt].filter((id) => S.family.people.has(id));
   if (tucked.length || stopped.length) {
@@ -1959,6 +2081,13 @@ $("#yaml-copy").onclick = async () => {
 
 window.addEventListener("resize", () => {});
 (async function boot() {
+  // Editing: on by default, off on small screens (edits there are hard to get off the device).
+  // ?edit=1 / ?edit=0 overrides.
+  {
+    const e = new URLSearchParams(location.search).get("edit");
+    S.editable = e === "1" ? true : e === "0" ? false : !window.matchMedia?.("(max-width: 820px)").matches;
+    document.body.classList.toggle("readonly", !S.editable);
+  }
   // On a phone the side panel would take half the screen; start with it closed (☰ opens it).
   // panel=closed starts it closed on any screen (a viewing-only site, say); clicking someone opens it.
   if (window.matchMedia?.("(max-width: 820px)").matches || new URLSearchParams(location.search).get("panel") === "closed") {
@@ -2001,8 +2130,10 @@ window.addEventListener("resize", () => {});
   S.booting = false;
   setTab(S.tab);
   refresh();
+  S.initialView = { fileName: S.fileName, focus: S.focus, mode: S.mode, degree: S.degree, selected: S.selected,
+    hiddenAnc: [...S.hiddenAnc], stopAt: [...S.stopAt] };
   if (S.tab === "relate" && relPickA.id && relPickB.id && S.path) render({ frame: "fit" });
-  if (draft?.yaml) {
+  if (S.editable && draft?.yaml) {
     const ago = Math.round((Date.now() - draft.savedAt) / 60000);
     showBanner(`<span>Unsaved edits to <b>${esc(draft.fileName)}</b> from ${ago < 1 ? "just now" : ago < 120 ? ago + " min ago" : Math.round(ago / 60) + " h ago"}.</span>`, [
       ["Restore", () => { hideBanner(); loadText(draft.yaml, draft.fileName, { fromDraft: true }); }, "primary"],

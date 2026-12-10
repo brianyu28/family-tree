@@ -22,6 +22,15 @@ need to reload without the cache (Safari ⌥⌘R, Chrome ⇧⌘R).
 (It needs to be served over HTTP rather than opened as a `file://` URL so it
 can read `examples/`. Files you open or drop in work either way.)
 
+**Hosting on a static site** (GitHub Pages, Cloudflare, Netlify…): those don't
+list directories, so add `examples/index.json` naming the files for the
+dropdown, e.g. `["family.yaml"]`. An entry can also give a display title, used
+for the dropdown, the page title and the overview panel instead of the file
+name: `[{"file": "family.yaml", "title": "Our Family Tree"}]`. With only one file listed, the file menu is hidden. Without it, the viewer reads the directory
+listing that `serve.py` provides, and falls back to `example.yaml`. Link to a
+starting view with the URL parameters under [Links](#links), e.g.
+`/web/?file=family.yaml&focus=Someone&panel=closed`.
+
 ## Viewing
 
 - **Load a family**: pick any file in `examples/` from the dropdown, use
@@ -34,6 +43,10 @@ can read `examples/`. Files you open or drop in work either way.)
 - **Ancestors and descendants**: switch the **Family** menu to **Ancestors**
   (an ancestor or pedigree chart) or **Descendants** (a descendant chart,
   with partners) to show only those lines, 1–6 generations or all of them.
+- **Reset**: **↺ Reset** goes back to the view the page opened with: the
+  same focus and depth, nobody extra selected, no highlighted path or lineage,
+  hidden or revealed relatives back as they were, and the search box cleared.
+  (On a computer, <kbd>Esc</kbd> clears just the selection and highlights.)
 - **Clear focus**: the **×** on the focus chip shows everyone, with nobody's
   family given priority in the layout. Picking a number or a view refocuses
   on the selected person.
@@ -45,7 +58,8 @@ can read `examples/`. Files you open or drop in work either way.)
   into **−**, which hides them again (and anyone revealed from them).
 - **Small screens**: on screens 820px wide or less (phones), the side panel
   starts closed so the tree gets the whole screen, and the file and editing
-  buttons, legend and keyboard hints are hidden. Tapping someone selects
+  buttons, legend and keyboard hints are hidden. Phones are **view-only** by
+  default (see Editing). Tapping someone selects
   them and shows a one-line summary (name, years, relationship to the focus
   person) at the bottom; tap it, or **☰**, for their full details.
 - **Zoom**: scroll or pinch, or use the zoom bar in the bottom-right corner
@@ -100,6 +114,7 @@ viewer shows and edits these:
 | --- | --- |
 | `born`, `died` | Dates; a years line on each box (toggle under **Options**) |
 | `birthPlace`, `deathPlace` | With the dates in the Details panel |
+| `burialPlace`, `burialPlot` | “Buried …” in the Details panel, with a map link for the place, e.g. `"Green-Wood Cemetery, Brooklyn, NY"` and `"Lot 16874, Grave 139"` |
 | `maidenName`, `previousName` | “née …” under the name; both are searchable |
 | `gender` | Female, male or unspecified (relationship terms stay neutral) |
 | `notes` | Free text |
@@ -150,7 +165,18 @@ updates every reference), and to:
 - delete them.
 
 Every change can be undone (<kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd>). Edits are also
-saved in the browser, so a reload offers to restore them. **Export YAML**
+saved in the browser, so a reload offers to restore them. But they stay on
+that device until exported. While there are changes that differ from what was
+loaded or last exported, a bar says so (with an **Export** button), and closing
+or reloading the tab asks for confirmation. This compares the tree itself, so
+undoing back to the original clears it. Mobile browsers mostly skip the close
+prompt; the bar still shows.
+
+**View-only**: on phones (≤ 820px) editing is off by default, because edits
+made there are hard to get off the device. The editing fields, add/delete
+buttons, YAML tab, file buttons and undo/redo are hidden. Add `edit=1` to the
+URL to edit anyway, or `edit=0` to make a larger screen view-only, e.g. for a
+read-only family site. **Export YAML**
 downloads the file in the same layout as the examples, keeping any extra
 fields, ready for [`main.py`](../README.md#usage). The **YAML** tab shows the live source and lets
 you edit it directly.
@@ -176,7 +202,7 @@ bookmark a view, e.g.
 (`anc` or `desc`), `deg` (`1`–`6` or `all`), `sel` (empty for nobody
 selected; otherwise the focus person is selected), `rel` (a selected
 partnership, by its position in `relationships`), `tab` (`relate`,
-`outline`, `yaml`), `a`/`b` for the Relationship tab, and `panel=closed`
+`outline`, `yaml`), `edit` (`1`/`0`, see Editing), `a`/`b` for the Relationship tab, and `panel=closed`
 to start with the side panel closed (clicking someone opens it).
 The URL is updated in place with `history.replaceState`, so clicking around
 doesn't add browser history and Back leaves the page as usual. The link
