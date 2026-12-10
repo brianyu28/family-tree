@@ -114,6 +114,7 @@ viewer shows and edits these:
 | --- | --- |
 | `born`, `died` | Dates; a years line on each box (toggle under **Options**) |
 | `birthPlace`, `deathPlace` | With the dates in the Details panel |
+| `burialPlace`, `burialPlot` | “Buried …” in the Details panel, with a map link for the place, e.g. `"Green-Wood Cemetery, Brooklyn, NY"` and `"Lot 16874, Grave 139"` |
 | `maidenName`, `previousName` | “née …” under the name; both are searchable |
 | `gender` | Female, male or unspecified (relationship terms stay neutral) |
 | `notes` | Free text |

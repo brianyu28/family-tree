@@ -69,6 +69,8 @@ const PERSON_FIELD_UI = [
   ["birthPlace", "Birth place", "text", ""],
   ["died", "Died", "date"],
   ["deathPlace", "Death place", "text", ""],
+  ["burialPlace", "Buried at", "text", "cemetery, town"],
+  ["burialPlot", "Plot", "text", "section, lot, grave"],
   ["notes", "Notes", "textarea", ""],
 ];
 const DATE_HINT = "YYYY-MM-DD, YYYY, c. 1850…";
@@ -106,6 +108,15 @@ function lifespan(p) {
   if (b) return `b. ${b}`;
   if (d) return `d. ${d}`;
   return "";
+}
+
+/** "Buried Green-Wood Cemetery, Brooklyn · Lot 16874, Grave 139 · Map" for the details panel. */
+function burialHtml(p) {
+  if (!p.burialPlace && !p.burialPlot) return "";
+  const map = p.burialPlace
+    ? ` · <a class="link" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.burialPlace)}" target="_blank" rel="noopener">Map</a>`
+    : "";
+  return `<div class="life">Buried ${esc([p.burialPlace, p.burialPlot].filter(Boolean).join(" · "))}${map}</div>`;
 }
 
 /** "4 Dec 1908, Brooklyn – 22 Jul 1999" for the details panel. */
@@ -1507,6 +1518,7 @@ function renderPerson() {
       <h2>${esc(name(id))}</h2>
       ${p.secondaryName || nee ? `<div class="sub">${esc([p.secondaryName, nee].filter(Boolean).join(" · "))}</div>` : ""}
       ${life ? `<div class="life">${esc(life)}</div>` : ""}
+      ${burialHtml(p)}
       <code>${esc(id)}</code>
     </div>
     <div class="btn-row">

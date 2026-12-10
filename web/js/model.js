@@ -13,7 +13,7 @@
  * Only `name` and `secondaryName` are read by the PNG generator; the rest are
  * optional extras it ignores. Any other key is kept as a custom field.
  */
-export const PERSON_FIELDS = ["name", "secondaryName", "previousName", "maidenName", "gender", "born", "birthPlace", "died", "deathPlace", "notes"];
+export const PERSON_FIELDS = ["name", "secondaryName", "previousName", "maidenName", "gender", "born", "birthPlace", "died", "deathPlace", "burialPlace", "burialPlot", "notes"];
 /** Optional relationship fields (stored in `extra`), written after `current`. */
 export const RELATIONSHIP_FIELDS = ["married", "marriagePlace"];
 
