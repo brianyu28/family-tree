@@ -43,6 +43,11 @@ can read `examples/`. Files you open or drop in work either way.)
 - **Hidden relatives**: a **+N** badge on a box counts relatives who aren't
   shown. Click it to reveal them without changing focus; the badge turns
   into **−**, which hides them again (and anyone revealed from them).
+- **Small screens**: on screens 820px wide or less (phones), the side panel
+  starts closed so the tree gets the whole screen, and the file and editing
+  buttons, legend and keyboard hints are hidden. Tapping someone selects
+  them and shows a one-line summary (name, years, relationship to the focus
+  person) at the bottom; tap it, or **☰**, for their full details.
 - **Zoom**: scroll or pinch, or use the zoom bar in the bottom-right corner
   (**−**, slider, **+**, **Fit**).
 - **Animation**: view changes animate; turn this off under **Options**
@@ -168,9 +173,11 @@ The address bar tracks the current view, so you can copy it to share or
 bookmark a view, e.g.
 `/web/?file=royal-extended.yaml&focus=William&deg=2&sel=Harry`. Parameters:
 `file` (a file in `examples/`), `focus` (empty when cleared), `mode`
-(`anc` or `desc`), `deg` (`1`–`6` or `all`), `sel`, `rel` (a selected
+(`anc` or `desc`), `deg` (`1`–`6` or `all`), `sel` (empty for nobody
+selected; otherwise the focus person is selected), `rel` (a selected
 partnership, by its position in `relationships`), `tab` (`relate`,
-`outline`, `yaml`), and `a`/`b` for the Relationship tab.
+`outline`, `yaml`), `a`/`b` for the Relationship tab, and `panel=closed`
+to start with the side panel closed (clicking someone opens it).
 The URL is updated in place with `history.replaceState`, so clicking around
 doesn't add browser history and Back leaves the page as usual. The link
 describes the view, not your edits: uploaded files and unsaved changes aren't
