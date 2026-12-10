@@ -29,8 +29,9 @@ const S = {
   mode: "family", // "family" (N degrees) | "anc" (N generations up) | "desc" (N generations down)
   lineage: true, // highlight the selected person's ancestors and descendants
   showDates: true, // years line on boxes
-  partnerCost: 0,
-  respectSkipExp: false, // "Preview PNG settings": apply config.skipExpansion / skipVisit to the view
+  partnerCost: 0, // steps to a partner (0 or 1) when counting degrees
+  siblingCost: 2, // steps to a sibling (1, or 2 through a parent)
+  respectSkipExp: false, // "Apply saved exclusions": apply config.skipExpansion / skipVisit to the view
   badges: true,
   hidden: new Set(),
   hiddenAnc: new Set(), // view-only: people whose ancestors are tucked away ("Hide ancestors")
@@ -224,6 +225,7 @@ function computeVisible() {
     const dist = M.distances(S.idx, anchor, {
       maxDepth: all ? Infinity : S.degree,
       partnerCost: S.partnerCost,
+      siblingCost: S.siblingCost,
       blocked,
       noExpand,
     });
@@ -403,7 +405,7 @@ function restoreOpacity(sel) {
   sel.filter(function () { return this.style.opacity !== ""; })
     .interrupt("fade").transition("fade").duration(ms(ENTER_FADE)).style("opacity", null);
 }
-function render({ frame = null } = {}) {
+function render({ frame = null, tidy = false } = {}) {
   // Keep the person whose relatives were just shown/hidden at the same spot on screen.
   const anchorId = S.anchor;
   S.anchor = null;
@@ -411,8 +413,13 @@ function render({ frame = null } = {}) {
   S.visible = computeVisible();
   // Layout is the expensive part (~200 ms for a 125-person tree); selection and
   // highlighting don't change it, so reuse it until data, focus or visibility change.
+  // Revealing, hiding or editing keeps the current order so the tree doesn't
+  // reshuffle; a new focus, a new file or start-up (or "Tidy layout") lays it out afresh.
   const key = `${S.famVersion}|${S.focus}|${[...S.visible].sort().join("\u0000")}`;
-  if (layoutCache.key !== key) layoutCache = { key, L: computeLayout(S.family, S.visible, S.focus) };
+  if (layoutCache.key !== key || (tidy && !layoutCache.L.tidy)) {
+    const prev = S.booting ? null : S.layout;
+    layoutCache = { key, L: computeLayout(S.family, S.visible, S.focus, { prev, tidy: tidy || prev?.focus !== S.focus }) };
+  }
   const L = layoutCache.L;
   S.layout = L;
   const T = d3.transition().duration(ms(450)).ease(d3.easeCubicOut);
@@ -567,7 +574,7 @@ function render({ frame = null } = {}) {
       open: "Hide the relatives revealed here",
       anc: `Ancestors hidden (${n} relative${n === 1 ? "" : "s"} not shown) — click to show them`,
       stop: `Collapsed here (${n} relative${n === 1 ? "" : "s"} not shown) — click to expand`,
-      png: `Not expanded beyond this person: config.skipExpansion (PNG setting). Click to reveal ${n} relative${n === 1 ? "" : "s"} for now`,
+      png: `Not expanded beyond this person: saved exclusion (config.skipExpansion). Click to reveal ${n} relative${n === 1 ? "" : "s"} for now`,
       more: `${n} relative${n === 1 ? "" : "s"} not shown — click to reveal`,
     }[kind] ?? "");
   });
@@ -639,6 +646,13 @@ function refresh(opts = {}) {
   render(opts);
   renderToolbar();
   renderSide();
+}
+
+/** Lay the current view out afresh, as if it had been shown from scratch. */
+function tidyLayout() {
+  if (S.layout?.tidy) return;
+  refresh({ tidy: true });
+  toast("Layout tidied");
 }
 
 function setFocus(id, { frame = "auto" } = {}) {
@@ -766,7 +780,7 @@ function resetView() {
   $("#search").value = "";
   searchPicker.id = null;
   pop.hidden = true;
-  refresh({ frame: "fit" });
+  refresh({ frame: "fit", tidy: true });
   toast("View reset");
 }
 
@@ -903,6 +917,7 @@ function loadText(text, fileName, { fromDraft = false } = {}) {
   S.selected = S.focus;
   S.degree = family.people.size > 150 ? 3 : Infinity;
   S.prevPos = new Map();
+  S.layout = null; // a new file starts from a tidy layout
   if (!fromDraft) localStorageSafe.remove(DRAFT_KEY);
   if (!fromDraft || S.baseline == null) S.baseline = currentYaml();
   updateUnexported();
@@ -1162,9 +1177,11 @@ function renderToolbar() {
   $("#deg-unit").textContent = !S.focus ? "— no focus:" : gens ? (S.degree === 1 ? "generation of" : "generations of") : (S.degree === 1 ? "degree from" : "degrees from");
   $("#focus-chip").textContent = S.focus ? name(S.focus) : "everyone shown";
   $(".focus-wrap").classList.toggle("none", !S.focus);
+  $("#tidy-btn").disabled = !!S.layout?.tidy;
   $("#undo-btn").disabled = !S.history.length;
   $("#redo-btn").disabled = !S.future.length;
-  $("#export-btn").textContent = S.dirty ? "Export YAML •" : "Export YAML";
+  $("#export-note").textContent = S.dirty ? "unsaved edits" : "";
+  $("#menu").classList.toggle("dirty", S.dirty);
   document.title = `${S.dirty ? "• " : ""}${fileTitles.has(S.fileName) ? fileTitle() : `${S.fileName} — Family Tree`}`;
   const sel = $("#file-select");
   sel.value = [...sel.options].some((o) => o.value === S.fileName) ? S.fileName : "";
@@ -1184,7 +1201,19 @@ $("#mode-select").onchange = (e) => {
 };
 $("#focus-clear").onclick = clearFocus;
 $("#focus-chip").onclick = () => { if (S.focus) { select(S.focus); centerOn(S.focus); } else if (S.selected) setFocus(S.selected); };
-$("#opt-partner").onchange = (e) => { S.partnerCost = e.target.checked ? 1 : 0; refresh({ frame: "auto" }); };
+// Steps to a partner / sibling: a two-way choice each
+for (const [sel, key] of [["#opt-partner", "partnerCost"], ["#opt-sibling", "siblingCost"]]) {
+  const seg = $(sel);
+  const sync = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(Number(b.dataset.cost) === S[key])));
+  seg.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-cost]");
+    if (!b || Number(b.dataset.cost) === S[key]) return;
+    S[key] = Number(b.dataset.cost);
+    sync();
+    refresh({ frame: "auto" });
+  });
+  sync();
+}
 $("#opt-skipexp").onchange = (e) => { S.respectSkipExp = e.target.checked; refresh({ frame: "auto" }); };
 $("#opt-badges").onchange = (e) => { S.badges = e.target.checked; render(); };
 $("#opt-lineage").onchange = (e) => { S.lineage = e.target.checked; render(); };
@@ -1193,7 +1222,13 @@ $("#opt-motion").checked = motion;
 $("#opt-motion").onchange = (e) => { motion = e.target.checked; };
 $("#undo-btn").onclick = undo;
 $("#redo-btn").onclick = redo;
-$("#export-btn").onclick = exportYaml;
+// Menu: actions close it; settings leave it open so several can be changed.
+const menu = $("#menu");
+const closeMenu = () => { menu.open = false; };
+$("#tidy-btn").onclick = () => { closeMenu(); tidyLayout(); };
+$("#export-btn").onclick = () => { closeMenu(); exportYaml(); };
+document.addEventListener("pointerdown", (e) => { if (menu.open && !menu.contains(e.target)) closeMenu(); });
+menu.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenu(); menu.querySelector("summary").focus(); } });
 $("#side-btn").onclick = () => {
   if (document.body.classList.contains("side-closed")) openSide();
   else { document.body.classList.add("side-closed"); syncUrl(); renderPeek(); }
@@ -1251,6 +1286,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "Escape") { S.path = null; S.ancestry = null; S.selected = null; S.selRel = null; refresh(); }
   else if (e.key === "f" && S.selected) setFocus(S.selected);
   else if (e.key === "0") frameView("fit");
+  else if (e.key === "t") tidyLayout();
   else if (e.key === "c" && S.selected) centerOn(S.selected);
   else if (/^[1-6]$/.test(e.key)) { S.degree = Number(e.key); ensureFocus(); refresh({ frame: "auto" }); }
   else if (e.key === "a") { S.degree = Infinity; ensureFocus(); refresh({ frame: "auto" }); }
@@ -1566,7 +1602,7 @@ function renderPerson() {
     <h4>Custom fields</h4>
     ${customFieldsHtml(p, M.PERSON_FIELDS, "person")}
     <h4>PNG output</h4>
-    <p class="small muted" style="margin:0 0 4px">Saved in the file for the PNG generator. They don’t change this view unless you turn on “Preview PNG settings” under Options.</p>
+    <p class="small muted" style="margin:0 0 4px">Saved in the file for the PNG generator. They don’t change this view unless you turn on “Apply saved exclusions” in the Menu.</p>
     <label class="check"><input type="checkbox" data-act="skipexp" ${f.config.skipExpansion.includes(id) ? "checked" : ""}/> <span>Don’t expand beyond this person <code class="muted">skipExpansion</code></span></label>
     <label class="check"><input type="checkbox" data-act="skipvisit" ${f.config.skipVisit.includes(id) ? "checked" : ""}/> <span>Omit from the PNG <code class="muted">skipVisit</code></span></label>`)}
 
@@ -1688,8 +1724,8 @@ function bindPersonPane(pane) {
         if (t.checked) list.push(id);
         f.config[key] = list;
       });
-      if (key === "skipVisit") toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (preview it under Options)"}` : "Removed from skipVisit");
-      else toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (preview it under Options)"}` : "Removed from skipExpansion");
+      if (key === "skipVisit") toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (Menu → Apply saved exclusions shows it here)"}` : "Removed from skipVisit");
+      else toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (Menu → Apply saved exclusions shows it here)"}` : "Removed from skipExpansion");
     }
   };
 }
@@ -2129,7 +2165,7 @@ window.addEventListener("resize", () => {});
   if (["person", "relate", "outline", "yaml"].includes(tab)) S.tab = tab;
   S.booting = false;
   setTab(S.tab);
-  refresh();
+  refresh({ tidy: true });
   S.initialView = { fileName: S.fileName, focus: S.focus, mode: S.mode, degree: S.degree, selected: S.selected,
     hiddenAnc: [...S.hiddenAnc], stopAt: [...S.stopAt] };
   if (S.tab === "relate" && relPickA.id && relPickB.id && S.path) render({ frame: "fit" });

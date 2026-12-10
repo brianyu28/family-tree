@@ -37,23 +37,47 @@
         <button id="focus-clear" class="focus-clear" title="Clear focus and show everyone" aria-label="Clear focus">×</button>
       </span>
       <button id="reset-btn" title="Reset: back to the view this page opened with (clears the selection, highlights, search and shown/hidden relatives)" aria-label="Reset view"><span aria-hidden="true">↺</span><span class="reset-label"> Reset</span></button>
-      <details class="opts">
-        <summary title="View options">Options</summary>
-        <div class="opts-pop">
-          <label><input type="checkbox" id="opt-partner" /> Partners count as a degree</label>
-          <label class="png-opt" title="config.skipExpansion is saved in the file for the PNG generator"><input type="checkbox" id="opt-skipexp" /> Preview PNG settings (<code>skipExpansion</code>, <code>skipVisit</code>)</label>
-          <label><input type="checkbox" id="opt-badges" checked /> Badges for hidden relatives</label>
-          <label><input type="checkbox" id="opt-lineage" checked /> Highlight the selected person’s lineage</label>
-          <label><input type="checkbox" id="opt-dates" checked /> Show years on boxes</label>
-          <label><input type="checkbox" id="opt-motion" checked /> Animate changes</label>
-        </div>
-      </details>
     </div>
 
     <div class="group actions">
       <button id="undo-btn" title="Undo (⌘Z)" aria-label="Undo">↶</button>
       <button id="redo-btn" title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
-      <button id="export-btn" title="Download the tree as YAML">Export YAML</button>
+      <details class="menu" id="menu">
+        <summary title="Tidy layout, export, and view settings">Menu <span class="caret-down" aria-hidden="true">▾</span></summary>
+        <div class="menu-pop">
+          <button class="menu-item" id="tidy-btn" title="Revealing or hiding people keeps everyone else in place; this lays the tree out afresh">
+            <span>Tidy layout</span><span class="menu-note" id="tidy-note"><kbd>t</kbd></span>
+          </button>
+          <button class="menu-item" id="export-btn" title="Download the tree as YAML">
+            <span>Export YAML</span><span class="menu-note" id="export-note"></span>
+          </button>
+
+          <fieldset>
+            <legend>Tree settings</legend>
+            <div class="menu-steps" title="How far away partners and siblings count as, when showing people within a number of steps">
+              <span>A partner is</span>
+              <div class="seg" id="opt-partner" role="radiogroup" aria-label="Steps to a partner">
+                <button role="radio" data-cost="0">0</button><button role="radio" data-cost="1">1</button>
+              </div>
+              <span>steps away</span>
+              <span>A sibling is</span>
+              <div class="seg" id="opt-sibling" role="radiogroup" aria-label="Steps to a sibling">
+                <button role="radio" data-cost="1">1</button><button role="radio" data-cost="2">2</button>
+              </div>
+              <span>steps away</span>
+            </div>
+            <label class="png-opt"><input type="checkbox" id="opt-skipexp" /> <span>Apply saved exclusions<small>Hide people skipped by config file</small></span></label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Additional options</legend>
+            <label><input type="checkbox" id="opt-dates" checked /> <span>Years on boxes</span></label>
+            <label><input type="checkbox" id="opt-badges" checked /> <span>Badges for hidden relatives</span></label>
+            <label><input type="checkbox" id="opt-lineage" checked /> <span>Highlight selected person’s lineage</span></label>
+            <label><input type="checkbox" id="opt-motion" checked /> <span>Animate changes</span></label>
+          </fieldset>
+        </div>
+      </details>
       <button id="side-btn" title="Toggle side panel" aria-label="Toggle side panel">☰</button>
     </div>
   </header>

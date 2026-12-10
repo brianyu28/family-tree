@@ -8,17 +8,29 @@
 //     separately and the components are placed side by side.
 //  2. Blocks: people joined by partnerships in the same generation form a
 //     rigid block (the hub in the middle, partners alternating either side).
-//  3. Ordering: DFS seed order, then barycentre sweeps keeping the ordering
-//     with the fewest edge crossings; blocks are flipped when that helps.
+//  3. Ordering, one of two ways:
+//     - tidy: DFS seed orders refined by barycentre sweeps, swaps of
+//       neighbouring blocks and sifting, keeping the fewest edge crossings;
+//     - keeping order (given the previous layout): blocks already shown keep
+//       their left-to-right order, so revealing or hiding people doesn't
+//       reshuffle everyone else. New blocks start beside the relatives they
+//       were revealed from and are sifted to wherever they cross the fewest
+//       lines; a block already shown moves only if that removes a crossing.
 //  4. X positions: repeated sweeps where each block is pulled toward its
 //     parents' drop point and its children's centre; non-overlap within a row
 //     is enforced exactly with isotonic regression (pool-adjacent-violators).
 //  5. Edges: partner lines (routed above the boxes when partners are not
-//     adjacent) and child buses on non-overlapping lanes.
+//     adjacent) and child buses on non-overlapping lanes. Given a previous
+//     layout, everything is translated so the people already shown stay put.
 
 // Share of the "move toward your parents" force applied per child rather than
 // per sibling group (0.5 measured best on the examples and a real 125-person tree).
 const INDIVIDUAL_PULL = 0.5;
+// Ordering cost of one edge crossing; line length (in slots) only breaks ties.
+const CROSSING = 1e6;
+// Keep the previous order only when at least this share of a component was
+// already shown; past that (e.g. "1 degree" → "All") a tidy layout is better.
+const KEEP_ORDER_MIN_SHARED = 1 / 3;
 
 export const DIM = {
   W: 164, H: 62,
@@ -32,51 +44,74 @@ export const DIM = {
   ROUTE_LANE: 9,
 };
 
-export function computeLayout(family, visible, focus) {
+/**
+ * Lay out the `visible` people of `family`, giving the `focus` person's
+ * family priority. With `prev` (the layout currently on screen), keep its
+ * left-to-right order and position; with `tidy` as well, only its position.
+ * The result's `tidy` says whether the ordering was optimised from scratch.
+ */
+export function computeLayout(family, visible, focus, { prev = null, tidy = false } = {}) {
   const order = [...family.people.keys()].filter((id) => visible.has(id));
-  const fileRank = new Map(order.map((id, i) => [id, i]));
+  const unions = visibleUnions(family, visible);
+  const { gen, hop, comps } = generations(order, unions, focus);
+  const before = new Map(prev?.nodes.map((n) => [n.id, n]));
+  const anchor = tidy ? new Map() : new Map([...before].map(([id, n]) => [id, n.x]));
 
-  // Unions restricted to visible people
+  const fileRank = new Map(order.map((id, i) => [id, i]));
+  const pos = new Map(); // id -> center x
+  let offset = 0, allTidy = true;
+  for (const members of comps) {
+    members.sort((a, b) => fileRank.get(a) - fileRank.get(b));
+    const set = new Set(members);
+    const G = componentGraph(members, unions.filter((u) => set.has(u.partners[0] ?? u.children[0])), gen, hop);
+    const shared = members.filter((m) => anchor.has(m)).length;
+    const keep = shared > 0 && shared >= members.length * KEEP_ORDER_MIN_SHARED;
+    if (keep) allTidy = false;
+    const local = placeX(G, keep ? keptOrder(G, anchor) : tidyOrder(G));
+    let min = Infinity, max = -Infinity;
+    for (const x of local.values()) { min = Math.min(min, x); max = Math.max(max, x); }
+    for (const [id, x] of local) pos.set(id, x - min + offset + DIM.W / 2);
+    offset += max - min + DIM.W + DIM.COMP_GAP;
+  }
+
+  return { ...buildGeometry(order, unions, gen, pos, before), focus, tidy: allTidy };
+}
+
+// ---------------------------------------------------------------------------
+// 1. Unions and generations
+
+/** Relationships restricted to visible people (dropping any that no longer join two people). */
+function visibleUnions(family, visible) {
   const unions = [];
   family.relationships.forEach((r, ri) => {
     const partners = r.partners.filter((v) => visible.has(v));
     const children = r.children.filter((v) => visible.has(v));
-    if (partners.length === 0 && children.length < 2) return;
     if (partners.length + children.length < 2) return;
+    if (partners.length === 0 && children.length < 2) return;
     unions.push({ ri, partners, children, current: r.current, speculative: !!r.extra?.speculative });
   });
-  const unionsOf = new Map();
-  for (const u of unions) for (const p of new Set([...u.partners, ...u.children])) (unionsOf.get(p) ?? unionsOf.set(p, []).get(p)).push(u);
+  return unions;
+}
 
-  // 1. generations + components
+function generations(order, unions, focus) {
+  const unionsOf = groupBy(unions, (u) => new Set([...u.partners, ...u.children]));
   const gen = new Map();
   const hop = new Map(); // steps from the focus (or component start), used to favour the focus's own line
-  const compOf = new Map();
   const comps = [];
-  const starts = visible.has(focus) ? [focus, ...order] : order;
-  for (const s of starts) {
+  for (const s of order.includes(focus) ? [focus, ...order] : order) {
     if (gen.has(s)) continue;
-    const ci = comps.length;
     const members = [s];
     gen.set(s, 0);
     hop.set(s, 0);
-    compOf.set(s, ci);
-    const q = [s];
-    while (q.length) {
-      const id = q.shift();
-      const g = gen.get(id);
+    for (let i = 0; i < members.length; i++) {
+      const id = members[i], g = gen.get(id);
       for (const u of unionsOf.get(id) ?? []) {
-        const isPartner = u.partners.includes(id);
-        const rel = isPartner
-          ? [...u.partners.map((p) => [p, g]), ...u.children.map((c) => [c, g + 1])]
-          : [...u.partners.map((p) => [p, g - 1]), ...u.children.map((c) => [c, g])];
-        for (const [o, og] of rel) {
-          if (o === id || gen.has(o)) continue;
+        const pg = u.partners.includes(id) ? g : g - 1;
+        for (const [o, og] of [...u.partners.map((p) => [p, pg]), ...u.children.map((c) => [c, pg + 1])]) {
+          if (gen.has(o)) continue;
           gen.set(o, og);
           hop.set(o, hop.get(id) + 1);
-          compOf.set(o, ci);
           members.push(o);
-          q.push(o);
         }
       }
     }
@@ -84,310 +119,55 @@ export function computeLayout(family, visible, focus) {
     for (const m of members) gen.set(m, gen.get(m) - min);
     comps.push(members);
   }
-
-  // 2–4 per component
-  const pos = new Map(); // id -> center x
-  let offset = 0;
-  for (const members of comps) {
-    const set = new Set(members);
-    const cu = unions.filter((u) => set.has(u.partners[0] ?? u.children[0]));
-    const local = layoutComponent(members.sort((a, b) => fileRank.get(a) - fileRank.get(b)), cu, gen, hop);
-    let min = Infinity, max = -Infinity;
-    for (const x of local.values()) { min = Math.min(min, x); max = Math.max(max, x); }
-    for (const [id, x] of local) pos.set(id, x - min + offset + DIM.W / 2);
-    offset += max - min + DIM.W + DIM.COMP_GAP;
-  }
-
-  return buildGeometry(order, unions, gen, pos);
+  return { gen, hop, comps };
 }
 
 // ---------------------------------------------------------------------------
+// 2. Blocks: the component's people grouped into rigid partner blocks, with
+// the lookups the later steps share.
 
-function layoutComponent(members, unions, gen, hop) {
+function componentGraph(members, unions, gen, hop) {
   const rank = new Map(members.map((id, i) => [id, i]));
-
-  // Partner adjacency within the same generation
-  const adj = new Map(members.map((m) => [m, []]));
-  for (const u of unions) {
-    for (const a of u.partners) for (const b of u.partners) {
-      if (a !== b && gen.get(a) === gen.get(b) && !adj.get(a).includes(b)) adj.get(a).push(b);
-    }
-  }
-
+  const adj = new Map(members.map((m) => [m, []])); // partners in the same generation
   const kidPairs = new Set();
-  for (const u of unions) if (u.children.length) for (const a of u.partners) for (const b of u.partners) if (a !== b) kidPairs.add(a + "\u0000" + b);
+  for (const u of unions) for (const a of u.partners) for (const b of u.partners) {
+    if (a === b) continue;
+    if (gen.get(a) === gen.get(b) && !adj.get(a).includes(b)) adj.get(a).push(b);
+    if (u.children.length) kidPairs.add(a + "\u0000" + b);
+  }
   const withKids = (a, b) => (kidPairs.has(a + "\u0000" + b) ? 1 : 0);
 
-  // 2. blocks
   const blockOf = new Map();
   const blocks = [];
   for (const m of members) {
     if (blockOf.has(m)) continue;
-    const comp = [];
-    const q = [m];
-    const seen = new Set([m]);
-    while (q.length) {
-      const c = q.shift();
-      comp.push(c);
-      for (const n of adj.get(c)) if (!seen.has(n)) { seen.add(n); q.push(n); }
-    }
+    const comp = [m];
+    for (let i = 0; i < comp.length; i++) for (const n of adj.get(comp[i])) if (!comp.includes(n)) comp.push(n);
     const b = { members: arrangeBlock(comp, adj, rank, withKids), gen: gen.get(m), left: 0 };
     b.width = b.members.length * DIM.W + (b.members.length - 1) * DIM.PGAP;
-    b.members.forEach((id) => blockOf.set(id, b));
+    b.minHop = Math.min(...comp.map((x) => hop.get(x)));
+    comp.forEach((id) => blockOf.set(id, b));
     blocks.push(b);
   }
 
-  const gens = [...new Set(blocks.map((b) => b.gen))].sort((a, b) => a - b);
-  const rows = new Map(gens.map((g) => [g, []]));
+  const unionsOf = groupBy(unions, (u) => new Set([...u.partners, ...u.children]));
+  const parentUnionsOf = groupBy(unions.filter((u) => u.partners.length), (u) => u.children);
+  const childUnionsOf = groupBy(unions.filter((u) => u.children.length), (u) => u.partners);
+  for (const b of blocks) b.childUnions = unions.filter((u) => u.children.length && u.partners.some((p) => blockOf.get(p) === b));
 
-  // 3a. seed order by DFS from the top generation down through children
-  const childUnions = (b) => unions.filter((u) => u.children.length && u.partners.some((p) => blockOf.get(p) === b));
-  const parentUnions = new Map();
-  for (const u of unions) for (const c of u.children) (parentUnions.get(c) ?? parentUnions.set(c, []).get(c)).push(u);
-  const seedRows = (seedBlocks) => {
-    const placed = new Set();
-    for (const g of gens) rows.set(g, []);
-    const visit = (b) => {
-      if (placed.has(b)) return;
-      placed.add(b);
-      rows.get(b.gen).push(b);
-      // Pull in the parents of anyone married into this block (and, through
-      // them, that person's siblings) right away, so an in-law's family lands
-      // beside them instead of at the end of every row.
-      for (const m of b.members) for (const u of parentUnions.get(m) ?? []) {
-        for (const p of u.partners) if (gen.get(p) < b.gen) visit(blockOf.get(p));
-      }
-      for (const u of childUnions(b)) for (const c of u.children) visit(blockOf.get(c));
-    };
-    // Start from top-generation blocks, then anything left (e.g. ancestors on other lines)
-    for (const g of gens) for (const b of seedBlocks) if (b.gen === g) visit(b);
+  return {
+    unions, gen, blocks, blockOf, parentUnionsOf, childUnionsOf,
+    gens: [...new Set(blocks.map((b) => b.gen))].sort((a, b) => a - b),
+    // Families by their parents' generation, for counting crossings
+    families: groupBy(unions.filter((u) => u.partners.length && u.children.length), (u) => [gen.get(u.partners[0])]),
+    // Within a couple, the member closer to the focus pulls twice as hard toward
+    // their own parents, so the focus's bloodline stays together and in-law
+    // families get the longer lines.
+    pull: (b, m) => 0.5 ** (hop.get(m) - b.minHop),
+    unionsOf: (m) => unionsOf.get(m) ?? [],
+    parentsOf: (m) => parentUnionsOf.get(m) ?? [],
+    childrenOf: (m) => childUnionsOf.get(m) ?? [],
   };
-
-  // Within a couple, the member closer to the focus pulls twice as hard toward
-  // their own parents, so the focus's bloodline stays together and in-law
-  // families get the longer lines.
-  const pull = (b, m) => 0.5 ** (hop.get(m) - Math.min(...b.members.map((x) => hop.get(x))));
-  // Helper: slot positions (index-based) used by ordering heuristics
-  const slots = () => {
-    const s = new Map();
-    for (const row of rows.values()) {
-      let i = 0;
-      for (const b of row) for (const m of b.members) s.set(m, i++);
-    }
-    return s;
-  };
-  const dropSlot = (u, s) => (u.partners.length ? avg(u.partners.map((p) => s.get(p))) : avg(u.children.map((c) => s.get(c))));
-  // Ordering cost: edge crossings first; ties broken by total parent→child
-  // distance (in slots), weighted toward the focus's own line (see `pull`).
-  const crossings = () => {
-    const s = slots();
-    let total = 0, length = 0;
-    for (const g of gens) {
-      const edges = [];
-      for (const u of unions) {
-        if (!u.partners.length) continue;
-        const pg = gen.get(u.partners[0]);
-        if (pg !== g) continue;
-        const d = dropSlot(u, s);
-        for (const c of u.children) if (gen.get(c) === g + 1) {
-          edges.push([d, s.get(c)]);
-          length += pull(blockOf.get(c), c) * Math.abs(d - s.get(c));
-        }
-      }
-      for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) {
-        const [a1, b1] = edges[i], [a2, b2] = edges[j];
-        if ((a1 - a2) * (b1 - b2) < 0) total++;
-      }
-    }
-    return total * 1e6 + length;
-  };
-
-  const parentBary = (b, s) => {
-    let sum = 0, wsum = 0;
-    for (const m of b.members) for (const u of unions) {
-      if (u.children.includes(m) && u.partners.length && gen.get(u.partners[0]) < b.gen) {
-        const w = pull(b, m);
-        sum += w * dropSlot(u, s);
-        wsum += w;
-      }
-    }
-    return wsum ? sum / wsum : null;
-  };
-  const childBary = (b, s) => {
-    const vals = [];
-    for (const u of childUnions(b)) for (const c of u.children) if (gen.get(c) > b.gen) vals.push(s.get(c));
-    return vals.length ? avg(vals) : null;
-  };
-  const orientBlocks = (s, useParents) => {
-    for (const b of blocks) {
-      if (b.members.length < 2) continue;
-      // Each member's preferred slot from its own parents (or its own children's unions)
-      const pref = b.members.map((m) => {
-        const vals = [];
-        for (const u of unions) {
-          if (useParents && u.children.includes(m) && u.partners.length) vals.push(dropSlot(u, s));
-          if (!useParents && u.partners.includes(m)) for (const c of u.children) if (gen.get(c) > b.gen) vals.push(s.get(c));
-        }
-        return vals.length ? avg(vals) : null;
-      });
-      let inv = 0, ord = 0;
-      for (let i = 0; i < pref.length; i++) for (let j = i + 1; j < pref.length; j++) {
-        if (pref[i] == null || pref[j] == null) continue;
-        if (pref[i] > pref[j]) inv++;
-        else if (pref[i] < pref[j]) ord++;
-      }
-      if (inv > ord) b.members.reverse();
-    }
-  };
-  const sortRow = (g, baryFn, s) => {
-    const row = rows.get(g);
-    const keyed = row.map((b, i) => {
-      const v = baryFn(b, s);
-      // keep blocks without information near their current slot
-      const first = s.get(b.members[0]);
-      return { b, k: v ?? first + (b.members.length - 1) / 2, i };
-    });
-    keyed.sort((x, y) => x.k - y.k || x.i - y.i);
-    rows.set(g, keyed.map((x) => x.b));
-  };
-
-  // Sweeps + transpose from one seed; returns the crossing count left in `rows`.
-  const optimise = () => {
-    let best = snapshot(rows);
-    let bestC = crossings();
-    for (let it = 0; it < 8; it++) {
-      const down = it % 2 === 0;
-      const seq = down ? gens.slice(1) : gens.slice(0, -1).reverse();
-      for (const g of seq) {
-        const s = slots();
-        sortRow(g, down ? parentBary : childBary, s);
-      }
-      orientBlocks(slots(), down);
-      const c = crossings();
-      if (c < bestC) { bestC = c; best = snapshot(rows); }
-    }
-    restore(rows, best);
-    orientBlocks(slots(), true);
-    if (crossings() > bestC) restore(rows, best);
-    else bestC = crossings();
-
-    // 3b. Transpose: swap neighbouring blocks (or flip a block) while that removes crossings.
-    for (let pass = 0; pass < 6; pass++) {
-      let improved = false;
-      for (const g of gens) {
-        const row = rows.get(g);
-        for (let i = 0; i < row.length; i++) {
-          const tries = [];
-          if (i + 1 < row.length) tries.push(() => { [row[i], row[i + 1]] = [row[i + 1], row[i]]; });
-          if (row[i].members.length > 1) tries.push(() => { row[i].members.reverse(); });
-          for (const apply of tries) {
-            apply();
-            const c = crossings();
-            if (c < bestC) { bestC = c; improved = true; }
-            else apply(); // both moves are their own inverse
-          }
-        }
-      }
-      if (!improved) break;
-    }
-
-    // 3c. Sifting: try each block at every position in its row. Catches moves
-    // that only pay off after several swaps. Skipped on very large trees.
-    if (blocks.length <= 250) {
-      for (let pass = 0; pass < 2; pass++) {
-        let moved = false;
-        for (const g of gens) {
-          const row = rows.get(g);
-          for (const b of [...row]) {
-            const from = row.indexOf(b);
-            row.splice(from, 1);
-            let bestPos = from;
-            for (let i = 0; i <= row.length; i++) {
-              if (i === from) continue;
-              row.splice(i, 0, b);
-              const c = crossings();
-              if (c < bestC) { bestC = c; bestPos = i; }
-              row.splice(i, 1);
-            }
-            row.splice(bestPos, 0, b);
-            if (bestPos !== from) moved = true;
-          }
-        }
-        if (!moved) break;
-      }
-    }
-    return bestC;
-  };
-
-  // Try a few seed orders (file order, reversed, and each top-level family first) and keep the best.
-  const seeds = [blocks, [...blocks].reverse()];
-  const tops = blocks.filter((b) => b.gen === gens[0]);
-  for (let i = 1; i < Math.min(tops.length, 6); i++) seeds.push([tops[i], ...blocks.filter((b) => b !== tops[i])]);
-  let bestOrder = null, bestCross = Infinity;
-  for (const seed of seeds) {
-    const saved = blocks.map((b) => [...b.members]);
-    seedRows(seed);
-    const c = optimise();
-    if (c < bestCross) { bestCross = c; bestOrder = snapshot(rows); }
-    blocks.forEach((b, i) => { b.members = saved[i]; });
-  }
-  restore(rows, bestOrder);
-
-  // 4. x assignment
-  const x = new Map(); // id -> center
-  const setBlock = (b) => b.members.forEach((m, i) => x.set(m, b.left + i * (DIM.W + DIM.PGAP) + DIM.W / 2));
-  for (const g of gens) {
-    const row = rows.get(g);
-    let cur = 0;
-    for (const b of row) { b.left = cur; cur += b.width + DIM.GAP; }
-    const shift = -(cur - DIM.GAP) / 2;
-    for (const b of row) { b.left += shift; setBlock(b); }
-  }
-
-  const dropX = (u) => unionDropX(u, x, blockOf);
-  const blockShift = (b, up, down) => {
-    let sum = 0, n = 0;
-    if (up) {
-      const seen = new Set();
-      for (const m of b.members) for (const u of unions) {
-        if (!u.children.includes(m) || !u.partners.length || seen.has(u)) continue;
-        if (gen.get(u.partners[0]) >= b.gen) continue;
-        seen.add(u);
-        const kids = u.children.filter((c) => gen.get(c) === b.gen);
-        const d = dropX(u);
-        // Blend: keep the sibling group centred under the parents, and pull this
-        // child toward the parents so siblings can't drift apart (a group can be
-        // centred and still have a gap in the middle).
-        const mineIds = b.members.filter((c) => kids.includes(c));
-        const mine = avg(mineIds.map((c) => x.get(c)));
-        const w = Math.max(...mineIds.map((c) => pull(b, c)));
-        sum += w * ((1 - INDIVIDUAL_PULL) * (d - avg(kids.map((c) => x.get(c)))) + INDIVIDUAL_PULL * (d - mine));
-        n += w;
-      }
-    }
-    if (down) {
-      for (const u of childUnions(b)) {
-        const kids = u.children.filter((c) => gen.get(c) > b.gen);
-        if (!kids.length) continue;
-        sum += avg(kids.map((c) => x.get(c))) - dropX(u);
-        n++;
-      }
-    }
-    return n ? sum / n : 0;
-  };
-
-  const ITER = 40;
-  for (let it = 0; it < ITER; it++) {
-    const down = it % 2 === 0;
-    const seq = down ? gens : [...gens].reverse();
-    for (const g of seq) {
-      const row = rows.get(g);
-      const targets = row.map((b) => b.left + blockShift(b, true, true));
-      const lefts = isotonic(targets, row.map((b) => b.width));
-      row.forEach((b, i) => { b.left = lefts[i]; setBlock(b); });
-    }
-  }
-  return x;
 }
 
 /**
@@ -421,6 +201,299 @@ function arrangeBlock(comp, adj, rank, withKids) {
     }
   }
   return seq;
+}
+
+// ---------------------------------------------------------------------------
+// 3. Ordering: the blocks of each generation, left to right.
+
+/** Rows of blocks (generation → blocks), plus their cost: crossings first, then line length. */
+class Ordering {
+  constructor(G, rows) {
+    this.G = G;
+    this.rows = rows;
+    this.cost = this.measure();
+  }
+
+  /** Slot (index within its row) of every person. */
+  slots() {
+    const s = new Map();
+    for (const row of this.rows.values()) {
+      let i = 0;
+      for (const b of row) for (const m of b.members) s.set(m, i++);
+    }
+    return s;
+  }
+
+  /** Edge crossings × CROSSING + total parent→child distance in slots, weighted toward the focus's line (see `pull`). */
+  measure() {
+    const { G } = this, s = this.slots();
+    let crossings = 0, length = 0;
+    for (const [g, fams] of G.families) {
+      const edges = [];
+      for (const u of fams) {
+        const d = dropSlot(u, s);
+        for (const c of u.children) if (G.gen.get(c) === g + 1) {
+          edges.push([d, s.get(c)]);
+          length += G.pull(G.blockOf.get(c), c) * Math.abs(d - s.get(c));
+        }
+      }
+      for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) {
+        if ((edges[i][0] - edges[j][0]) * (edges[i][1] - edges[j][1]) < 0) crossings++;
+      }
+    }
+    return crossings * CROSSING + length;
+  }
+
+  /** Apply a move that is its own inverse; keep it only if it lowers the cost by more than `need`. */
+  attempt(move, need = 0) {
+    move();
+    const c = this.measure();
+    if (c < this.cost - need) { this.cost = c; return true; }
+    move();
+    return false;
+  }
+
+  snapshot() { return { cost: this.cost, rows: [...this.rows].map(([g, r]) => [g, r.map((b) => [b, [...b.members]])]) }; }
+  restore({ cost, rows }) {
+    this.cost = cost;
+    this.rows = new Map(rows.map(([g, r]) => [g, r.map(([b, m]) => { b.members = [...m]; return b; })]));
+  }
+
+  /** Barycentre sweeps, alternately down (toward parents) and up (toward children); keeps the best ordering seen. */
+  sweep(iterations = 8) {
+    const { G } = this;
+    let best = this.snapshot();
+    for (let it = 0; it < iterations; it++) {
+      const down = it % 2 === 0;
+      for (const g of down ? G.gens.slice(1) : G.gens.slice(0, -1).reverse()) {
+        const s = this.slots();
+        const key = (b) => (down ? this.parentBary(b, s) : this.childBary(b, s))
+          // blocks without information stay near their current slot
+          ?? s.get(b.members[0]) + (b.members.length - 1) / 2;
+        this.rows.set(g, sortBy(this.rows.get(g), key));
+      }
+      this.orient(down);
+      this.cost = this.measure();
+      if (this.cost < best.cost) best = this.snapshot();
+    }
+    this.restore(best);
+    this.orient(true);
+    this.cost = this.measure();
+    if (this.cost > best.cost) this.restore(best);
+  }
+
+  parentBary(b, s) {
+    let sum = 0, wsum = 0;
+    for (const m of b.members) for (const u of this.G.parentsOf(m)) {
+      if (this.G.gen.get(u.partners[0]) >= b.gen) continue;
+      const w = this.G.pull(b, m);
+      sum += w * dropSlot(u, s);
+      wsum += w;
+    }
+    return wsum ? sum / wsum : null;
+  }
+
+  childBary(b, s) {
+    const vals = [];
+    for (const u of b.childUnions) for (const c of u.children) if (this.G.gen.get(c) > b.gen) vals.push(s.get(c));
+    return vals.length ? avg(vals) : null;
+  }
+
+  /** Flip blocks whose members' parents (or children) mostly lie in the opposite order. */
+  orient(useParents) {
+    const { G } = this, s = this.slots();
+    for (const b of G.blocks) {
+      if (b.members.length < 2) continue;
+      const pref = b.members.map((m) => {
+        const vals = useParents
+          ? G.parentsOf(m).map((u) => dropSlot(u, s))
+          : G.childrenOf(m).flatMap((u) => u.children.filter((c) => G.gen.get(c) > b.gen).map((c) => s.get(c)));
+        return vals.length ? avg(vals) : null;
+      });
+      if (inversions(pref) > inversions([...pref].reverse())) b.members.reverse();
+    }
+  }
+
+  /** Swap neighbouring blocks, or flip a block, while that lowers the cost. */
+  transpose(passes = 6) {
+    for (let pass = 0; pass < passes; pass++) {
+      let improved = false;
+      for (const row of this.rows.values()) {
+        for (let i = 0; i < row.length; i++) {
+          if (i + 1 < row.length && this.attempt(() => { [row[i], row[i + 1]] = [row[i + 1], row[i]]; })) improved = true;
+          if (row[i].members.length > 1 && this.attempt(() => row[i].members.reverse())) improved = true;
+        }
+      }
+      if (!improved) break;
+    }
+  }
+
+  /**
+   * Try each block at every position in its row, moving it to the cheapest if
+   * that saves more than `need(b)`. Catches moves that only pay off after
+   * several swaps. Returns whether anything moved.
+   */
+  sift(need = () => 0) {
+    let moved = false;
+    for (const row of this.rows.values()) {
+      for (const b of [...row]) {
+        const from = row.indexOf(b);
+        row.splice(from, 1);
+        let bestPos = from, bestCost = this.cost - need(b);
+        for (let i = 0; i <= row.length; i++) {
+          if (i === from) continue;
+          row.splice(i, 0, b);
+          const c = this.measure();
+          if (c < bestCost) { bestCost = c; bestPos = i; }
+          row.splice(i, 1);
+        }
+        row.splice(bestPos, 0, b);
+        if (bestPos !== from) { this.cost = bestCost; moved = true; }
+      }
+    }
+    return moved;
+  }
+}
+
+/** Best of a few DFS seed orders (file order, reversed, and each top-level family first), each fully refined. */
+function tidyOrder(G) {
+  const { blocks } = G;
+  const tops = blocks.filter((b) => b.gen === G.gens[0]);
+  const seeds = [blocks, [...blocks].reverse()];
+  for (let i = 1; i < Math.min(tops.length, 6); i++) seeds.push([tops[i], ...blocks.filter((b) => b !== tops[i])]);
+
+  const initial = blocks.map((b) => [...b.members]);
+  let best = null;
+  for (const seed of seeds) {
+    blocks.forEach((b, i) => { b.members = [...initial[i]]; });
+    const o = new Ordering(G, seedRows(G, seed));
+    o.sweep();
+    o.transpose();
+    // Sifting is skipped on very large trees
+    if (blocks.length <= 250) for (let pass = 0; pass < 2 && o.sift(); pass++);
+    if (!best || o.cost < best.cost) best = o.snapshot();
+  }
+  const o = new Ordering(G, new Map());
+  o.restore(best);
+  return o.rows;
+}
+
+/**
+ * Rows from a walk down the tree, starting with `seed`'s top-generation blocks.
+ * The parents of anyone married into a block (and, through them, that person's
+ * siblings) are visited right away, so an in-law's family lands beside them
+ * instead of at the end of every row.
+ */
+function seedRows(G, seed) {
+  const rows = new Map(G.gens.map((g) => [g, []]));
+  const placed = new Set();
+  const visit = (b) => {
+    if (placed.has(b)) return;
+    placed.add(b);
+    rows.get(b.gen).push(b);
+    for (const m of b.members) for (const u of G.parentsOf(m)) {
+      for (const p of u.partners) if (G.gen.get(p) < b.gen) visit(G.blockOf.get(p));
+    }
+    for (const u of b.childUnions) for (const c of u.children) visit(G.blockOf.get(c));
+  };
+  for (const g of G.gens) for (const b of seed) if (b.gen === g) visit(b);
+  return rows;
+}
+
+/**
+ * Rows that keep the previous left-to-right order (`anchor`: id → previous x).
+ * Each block gets an anchor x: its members' previous x, or for new blocks, the
+ * average of the relatives they share a family with (spreading outward from
+ * those already placed). New blocks are then sifted to their cheapest spot;
+ * blocks already shown move only to remove a crossing.
+ */
+function keptOrder(G, anchor) {
+  const { blocks, blockOf } = G;
+  const isNew = (b) => !b.members.some((m) => anchor.has(m));
+  for (const b of blocks) {
+    const known = b.members.filter((m) => anchor.has(m));
+    b.anchorX = known.length ? avg(known.map((m) => anchor.get(m))) : null;
+    // keep previously shown partners in the same order
+    const was = b.members.map((m) => anchor.get(m) ?? null);
+    if (inversions(was) > inversions(was.reverse())) b.members.reverse();
+  }
+  const relatives = (b) => b.members
+    .flatMap(G.unionsOf)
+    .flatMap((u) => [...u.partners, ...u.children])
+    .map((id) => blockOf.get(id))
+    .filter((r) => r !== b && r.anchorX != null);
+  for (let pending = blocks.filter(isNew); pending.length;) {
+    const next = pending.map((b) => [b, relatives(b)]).filter(([, rs]) => rs.length);
+    if (!next.length) break; // can't happen within a connected component
+    for (const [b, rs] of next) b.anchorX = avg(rs.map((r) => r.anchorX));
+    pending = pending.filter((b) => b.anchorX == null);
+  }
+
+  const rows = new Map(G.gens.map((g) => [g, sortBy(blocks.filter((b) => b.gen === g), (b) => b.anchorX ?? Infinity)]));
+  const o = new Ordering(G, rows);
+  for (const b of blocks) if (isNew(b) && b.members.length > 1) o.attempt(() => b.members.reverse());
+  for (let pass = 0; pass < 3 && o.sift((b) => (isNew(b) ? 0 : CROSSING / 2)); pass++);
+  return o.rows;
+}
+
+/** Slot where the child line leaves a union. */
+function dropSlot(u, s) {
+  return u.partners.length ? avg(u.partners.map((p) => s.get(p))) : avg(u.children.map((c) => s.get(c)));
+}
+
+// ---------------------------------------------------------------------------
+// 4. X positions
+
+function placeX(G, rows) {
+  const { gen, blockOf } = G;
+  const x = new Map(); // id -> center
+  const setBlock = (b) => b.members.forEach((m, i) => x.set(m, b.left + i * (DIM.W + DIM.PGAP) + DIM.W / 2));
+
+  // Start from the previous positions where there are any, else from rows packed around 0
+  for (const row of rows.values()) {
+    let cur = 0;
+    const packed = row.map((b) => { const l = cur; cur += b.width + DIM.GAP; return l; });
+    const shift = -(cur - DIM.GAP) / 2;
+    const starts = row.map((b, i) => (b.anchorX != null ? b.anchorX - b.width / 2 : packed[i] + shift));
+    isotonic(starts, row.map((b) => b.width)).forEach((l, i) => { row[i].left = l; setBlock(row[i]); });
+  }
+
+  const dropX = (u) => unionDropX(u, x, blockOf);
+  const blockShift = (b) => {
+    let sum = 0, n = 0;
+    const seen = new Set();
+    for (const m of b.members) for (const u of G.parentsOf(m)) {
+      if (seen.has(u) || gen.get(u.partners[0]) >= b.gen) continue;
+      seen.add(u);
+      const kids = u.children.filter((c) => gen.get(c) === b.gen);
+      const d = dropX(u);
+      // Blend: keep the sibling group centred under the parents, and pull this
+      // child toward the parents so siblings can't drift apart (a group can be
+      // centred and still have a gap in the middle).
+      const mineIds = b.members.filter((c) => kids.includes(c));
+      const mine = avg(mineIds.map((c) => x.get(c)));
+      const w = Math.max(...mineIds.map((c) => G.pull(b, c)));
+      sum += w * ((1 - INDIVIDUAL_PULL) * (d - avg(kids.map((c) => x.get(c)))) + INDIVIDUAL_PULL * (d - mine));
+      n += w;
+    }
+    for (const u of b.childUnions) {
+      const kids = u.children.filter((c) => gen.get(c) > b.gen);
+      if (!kids.length) continue;
+      sum += avg(kids.map((c) => x.get(c))) - dropX(u);
+      n++;
+    }
+    return n ? sum / n : 0;
+  };
+
+  const ITER = 40;
+  for (let it = 0; it < ITER; it++) {
+    for (const g of it % 2 === 0 ? G.gens : [...G.gens].reverse()) {
+      const row = rows.get(g);
+      const lefts = isotonic(row.map((b) => b.left + blockShift(b)), row.map((b) => b.width));
+      row.forEach((b, i) => { b.left = lefts[i]; setBlock(b); });
+    }
+  }
+  return x;
 }
 
 /** x where the child line leaves a union. */
@@ -466,23 +539,18 @@ function isotonic(targets, widths) {
   return out.map((y, i) => y + off[i]);
 }
 
-function avg(a) { return a.reduce((s, v) => s + v, 0) / a.length; }
-function snapshot(rows) { return new Map([...rows].map(([g, r]) => [g, r.map((b) => ({ b, m: [...b.members] }))])); }
-function restore(rows, snap) {
-  for (const [g, r] of snap) {
-    rows.set(g, r.map(({ b, m }) => { b.members = [...m]; return b; }));
-  }
-}
-
 // ---------------------------------------------------------------------------
 // 5. Geometry
 
-function buildGeometry(order, unions, gen, pos) {
+/** Boxes and line paths; translated so the people in `before` (id → previous node) stay put as a group. */
+function buildGeometry(order, unions, gen, pos, before) {
   const { W, H } = DIM;
+  const shared = order.filter((id) => before.has(id));
+  const shiftX = median(shared.map((id) => before.get(id).x - pos.get(id)));
+  pos = new Map([...pos].map(([id, x]) => [id, x + shiftX]));
   const top = (id) => y.get(id) - H / 2;
   const y = new Map();
-  const genRows = new Map();
-  for (const id of order) (genRows.get(gen.get(id)) ?? genRows.set(gen.get(id), []).get(gen.get(id))).push(id);
+  const genRows = groupBy(order, (id) => [gen.get(id)]);
   const gens = [...genRows.keys()].sort((a, b) => a - b);
 
   // Block adjacency (for partner routing) from final x positions
@@ -537,6 +605,8 @@ function buildGeometry(order, unions, gen, pos) {
     const lanes = busByGen.get(g) ? lanesUsed(busByGen.get(g)) : 0;
     if (g >= minG) cursor += DIM.BUS + Math.max(0, lanes - 1) * DIM.LANE + DIM.BELOW_BUS;
   }
+  const shiftY = median(shared.map((id) => before.get(id).y - (rowTop.get(gen.get(id)) + H / 2)));
+  for (const [g, t] of rowTop) rowTop.set(g, t + shiftY);
   for (const id of order) y.set(id, rowTop.get(gen.get(id)) + H / 2);
 
   const nodes = order.map((id) => ({ id, x: pos.get(id), y: y.get(id), gen: gen.get(id) }));
@@ -573,15 +643,15 @@ function buildGeometry(order, unions, gen, pos) {
   }
   for (const grp of childGroups) {
     const { u, pg, dx, lane } = grp;
-    const pTop = rowTop.get(pg) ?? 0;
+    const pTop = rowTop.get(pg) ?? shiftY;
     const busY = pTop + H + DIM.BUS + lane * DIM.LANE;
-    let dy;
-    if (u.partners.length === 0) dy = busY;
-    else if (u.partners.length === 1) dy = y.get(u.partners[0]) + H / 2;
-    else dy = y.get(u.partners[0]);
+    let dropY;
+    if (u.partners.length === 0) dropY = busY;
+    else if (u.partners.length === 1) dropY = y.get(u.partners[0]) + H / 2;
+    else dropY = y.get(u.partners[0]);
     for (const c of u.children) {
       const cx = pos.get(c);
-      let d = `M${dx},${dy}V${busY}H${cx}V${top(c)}`;
+      let d = `M${dx},${dropY}V${busY}H${cx}V${top(c)}`;
       // A child more than one row down (forced when intermarriage puts a couple
       // in rows that disagree) drops through a gap in the rows in between
       // rather than through someone's box, then jogs across to the child.
@@ -589,13 +659,13 @@ function buildGeometry(order, unions, gen, pos) {
       for (let g = pg + 1; g < gen.get(c); g++) between.push(g);
       if (between.length) {
         const gx = freeX(cx, between);
-        if (gx !== cx) d = `M${dx},${dy}V${busY}H${gx}V${top(c) - DIM.BELOW_BUS / 2}H${cx}V${top(c)}`;
+        if (gx !== cx) d = `M${dx},${dropY}V${busY}H${gx}V${top(c) - DIM.BELOW_BUS / 2}H${cx}V${top(c)}`;
       }
       links.push({ key: `c-${u.ri}-${c}`, ri: u.ri, ids: [...u.partners, c], d, dashed: false, speculative: u.speculative, type: "child" });
     }
   }
 
-  let minX = Infinity, maxX = -Infinity, maxY = 0, minY = Infinity;
+  let minX = Infinity, maxX = -Infinity, maxY = -Infinity, minY = Infinity;
   for (const n of nodes) {
     minX = Math.min(minX, n.x - W / 2); maxX = Math.max(maxX, n.x + W / 2);
     minY = Math.min(minY, n.y - H / 2 - DIM.ROUTE * 2); maxY = Math.max(maxY, n.y + H / 2);
@@ -617,3 +687,27 @@ function laneFor(list, lo, hi) {
   return lane;
 }
 function lanesUsed(list) { return list.length ? Math.max(...list.map((e) => e[2])) + 1 : 0; }
+
+// ---------------------------------------------------------------------------
+// Helpers
+
+function avg(a) { return a.reduce((s, v) => s + v, 0) / a.length; }
+function median(a) { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; }
+/** Stable sort by a numeric key. */
+function sortBy(items, key) {
+  return items.map((v, i) => ({ v, i, k: key(v) })).sort((a, b) => a.k - b.k || a.i - b.i).map((e) => e.v);
+}
+/** Map from each key `keys(item)` yields to the items, in order. */
+function groupBy(items, keys) {
+  const m = new Map();
+  for (const it of items) for (const k of keys(it)) (m.get(k) ?? m.set(k, []).get(k)).push(it);
+  return m;
+}
+/** Pairs out of order in `prefs`, ignoring nulls. */
+function inversions(prefs) {
+  let n = 0;
+  for (let i = 0; i < prefs.length; i++) for (let j = i + 1; j < prefs.length; j++) {
+    if (prefs[i] != null && prefs[j] != null && prefs[i] > prefs[j]) n++;
+  }
+  return n;
+}

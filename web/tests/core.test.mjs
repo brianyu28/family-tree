@@ -124,6 +124,10 @@ test("distances respect partner cost, blocked people and skipExpansion", () => {
   assert.deepEqual(new Set(d0.keys()), new Set(["William", "Charles", "Diana", "Camilla", "Catherine", "George"]));
   const d1 = M.distances(idx, "William", { maxDepth: 1, partnerCost: 1 });
   assert.ok(!d1.has("Camilla"));
+  // Siblings are 2 steps away (through a parent) unless they're counted as 1
+  assert.ok(!d0.has("Harry"));
+  const s1 = M.distances(idx, "William", { maxDepth: 1, partnerCost: 0, siblingCost: 1 });
+  assert.deepEqual(new Set(s1.keys()), new Set([...d0.keys(), "Harry", "Meghan"]));
   const blocked = M.distances(idx, "William", { blocked: new Set(["Charles"]) });
   assert.ok(!blocked.has("ElizabethII"));
   const noExpand = M.distances(idx, "George", { noExpand: new Set(["Charles"]) });
@@ -274,4 +278,59 @@ test("optional fields: dates stay text, known fields are written in a fixed orde
   assert.equal(plain.people.A.custom, 7);
   assert.deepEqual(Object.keys(plain.relationships[0]), ["partners", "married", "marriagePlace", "children", "note"]);
   assert.equal(plain.relationships[0].married, "1930-06-01");
+});
+
+// Same-row pairs of people shown in both layouts whose left-to-right order differs.
+function reordered(A, B) {
+  const b = new Map(B.nodes.map((n) => [n.id, n]));
+  const both = A.nodes.filter((n) => b.has(n.id));
+  const out = [];
+  for (const p of both) for (const q of both) {
+    if (p.id < q.id && p.y === q.y && b.get(p.id).y === b.get(q.id).y && (p.x - q.x) * (b.get(p.id).x - b.get(q.id).x) < 0) out.push(`${p.id}/${q.id}`);
+  }
+  return out;
+}
+
+test("layout: revealing and hiding relatives keeps everyone else's order", () => {
+  const f = load();
+  const idx = M.buildIndex(f);
+  const base = new Set(M.distances(idx, "ElizabethII", { maxDepth: 1, partnerCost: 0 }).keys());
+  const L0 = computeLayout(f, base, "ElizabethII");
+  assert.ok(L0.tidy);
+  let flips = 0, checked = 0;
+  for (const id of base) {
+    const more = new Set([...base, ...idx.neighbors(id).map((n) => n.id)]);
+    if (more.size === base.size) continue;
+    checked++;
+    const L1 = computeLayout(f, more, "ElizabethII", { prev: L0 });
+    assert.equal(L1.tidy, false);
+    flips += reordered(L0, L1).length;
+    // Hiding them again gives back the original order
+    assert.deepEqual(reordered(L0, computeLayout(f, base, "ElizabethII", { prev: L1 })), []);
+    // and people who were already shown stay put as a group
+    const at = new Map(L1.nodes.map((n) => [n.id, n]));
+    const still = L0.nodes.filter((n) => at.get(n.id).x === n.x && at.get(n.id).y === n.y);
+    assert.ok(still.length > 0, `nobody kept their place when revealing ${id}'s relatives`);
+  }
+  assert.ok(checked > 3);
+  assert.equal(flips, 0);
+});
+
+test("layout: tidying gives the from-scratch layout, translated to stay in place", () => {
+  const f = load();
+  const all = new Set(f.people.keys());
+  const idx = M.buildIndex(f);
+  const small = new Set(M.distances(idx, "ElizabethII", { maxDepth: 1, partnerCost: 0 }).keys());
+  // Mostly new people: the previous order isn't worth keeping
+  assert.ok(computeLayout(f, all, "ElizabethII", { prev: computeLayout(f, small, "ElizabethII") }).tidy);
+
+  const kept = computeLayout(f, all, "ElizabethII", { prev: computeLayout(f, new Set([...all].slice(0, -2)), "ElizabethII") });
+  const tidied = computeLayout(f, all, "ElizabethII", { prev: kept, tidy: true });
+  const fresh = computeLayout(f, all, "ElizabethII");
+  assert.ok(tidied.tidy);
+  const t = new Map(tidied.nodes.map((n) => [n.id, n]));
+  const [dx, dy] = [t.get("ElizabethII").x - fresh.nodes.find((n) => n.id === "ElizabethII").x, t.get("ElizabethII").y - fresh.nodes.find((n) => n.id === "ElizabethII").y];
+  for (const n of fresh.nodes) {
+    assert.ok(Math.abs(t.get(n.id).x - n.x - dx) < 1e-6 && Math.abs(t.get(n.id).y - n.y - dy) < 1e-6, `${n.id} is where a fresh layout puts it`);
+  }
 });
