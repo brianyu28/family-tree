@@ -198,12 +198,16 @@ export function displayName(f, id) {
 // Traversal
 
 /**
- * Distances from `focus`, walking parent/child edges (cost 1) and partner
- * edges (cost `partnerCost`, 0 or 1). People in `blocked` are never visited;
- * people in `noExpand` are visited but not walked through (config.skipExpansion).
- * maxDepth = Infinity for unlimited.
+ * Distances from `focus`, walking parent/child edges (cost 1), partner edges
+ * (cost `partnerCost`, 0 or 1) and, with `siblingCost` 1, sibling edges
+ * (otherwise a sibling is 2 steps away, through a parent). People in `blocked`
+ * are never visited; people in `noExpand` are visited but not walked through
+ * (config.skipExpansion). maxDepth = Infinity for unlimited.
  */
-export function distances(idx, focus, { maxDepth = Infinity, partnerCost = 1, blocked = new Set(), noExpand = new Set() } = {}) {
+export function distances(idx, focus, { maxDepth = Infinity, partnerCost = 1, siblingCost = 2, blocked = new Set(), noExpand = new Set() } = {}) {
+  const steps = siblingCost === 1
+    ? (id) => [...idx.neighbors(id), ...[...idx.siblings(id).keys()].map((s) => ({ id: s, kind: "sibling" }))]
+    : (id) => idx.neighbors(id);
   const dist = new Map();
   if (!idx.family.people.has(focus) || blocked.has(focus)) return dist;
   // 0-1 BFS over (person, arrivedByFreePartnerHop) states: a free partner hop
@@ -215,7 +219,7 @@ export function distances(idx, focus, { maxDepth = Infinity, partnerCost = 1, bl
     const [id, d, viaFree] = deque.shift();
     if (best.get(id + "\u0000" + (viaFree ? 1 : 0)) < d) continue;
     if (noExpand.has(id) && id !== focus) continue;
-    for (const n of idx.neighbors(id)) {
+    for (const n of steps(id)) {
       if (blocked.has(n.id)) continue;
       const free = n.kind === "partner" && partnerCost === 0 && !viaFree;
       const nd = d + (free ? 0 : 1);
