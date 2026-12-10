@@ -114,7 +114,7 @@ function lifespan(p) {
 function burialHtml(p) {
   if (!p.burialPlace && !p.burialPlot) return "";
   const map = p.burialPlace
-    ? ` · <a class="link" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.burialPlace)}" target="_blank" rel="noopener">Map</a>`
+    ? ` · <a class="map-link" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.burialPlace)}" target="_blank" rel="noopener">Map</a>`
     : "";
   return `<div class="life">Buried ${esc([p.burialPlace, p.burialPlot].filter(Boolean).join(" · "))}${map}</div>`;
 }
@@ -256,6 +256,7 @@ function ancestorsTuckedAway() {
 
 /** Toggle "Hide ancestors" for a person; refuses if it would hide the focus person. */
 function toggleAncestors(id) {
+  S.anchor = id;
   if (S.hiddenAnc.has(id)) {
     S.hiddenAnc.delete(id);
     refresh();
@@ -265,6 +266,7 @@ function toggleAncestors(id) {
   S.hiddenAnc.add(id);
   if (S.focus && S.focus !== id && ancestorsTuckedAway().has(S.focus)) {
     S.hiddenAnc.delete(id);
+    S.anchor = null;
     toast(`That would hide ${name(S.focus)} (the focus). Focus on ${name(id)} first.`);
     return;
   }
@@ -273,6 +275,7 @@ function toggleAncestors(id) {
 }
 
 function toggleStop(id) {
+  S.anchor = id;
   if (S.stopAt.has(id)) S.stopAt.delete(id);
   else S.stopAt.add(id);
   refresh();
@@ -399,6 +402,10 @@ function restoreOpacity(sel) {
     .interrupt("fade").transition("fade").duration(ms(ENTER_FADE)).style("opacity", null);
 }
 function render({ frame = null } = {}) {
+  // Keep the person whose relatives were just shown/hidden at the same spot on screen.
+  const anchorId = S.anchor;
+  S.anchor = null;
+  const anchorOld = anchorId && !frame ? S.prevPos.get(anchorId) : null;
   S.visible = computeVisible();
   // Layout is the expensive part (~200 ms for a 125-person tree); selection and
   // highlighting don't change it, so reuse it until data, focus or visibility change.
@@ -565,6 +572,15 @@ function render({ frame = null } = {}) {
   nodes.select(".box").attr("aria-label", (d) => name(d.id));
   nodes.selectAll("title.nm").data((d) => [d]).join("title").attr("class", "nm").text((d) => name(d.id) + "\n(double-click to focus)");
 
+  if (anchorOld) {
+    const p = pos.get(anchorId);
+    if (p && (p.x !== anchorOld.x || p.y !== anchorOld.y)) {
+      // Screen position = k·(layout position) + t, so shift t by k·(old − new).
+      const t = d3.zoomTransform(svg.node()).translate(anchorOld.x - p.x, anchorOld.y - p.y);
+      if (motion) svg.transition().duration(ms(450)).ease(d3.easeCubicOut).call(zoom.transform, t);
+      else svg.call(zoom.transform, t);
+    }
+  }
   S.prevPos = new Map(L.nodes.map((n) => [n.id, { x: n.x, y: n.y }]));
   if (frame) frameView(frame, pos);
 }
@@ -688,6 +704,7 @@ function resetRevealed() {
 
 /** Badge "+N": reveal this person's hidden parents, partners and children. */
 function expand(id) {
+  S.anchor = id;
   const revealed = new Set(S.expanded.get(id));
   for (const nb of S.idx.neighbors(id)) {
     if (S.hidden.has(nb.id) || S.visible.has(nb.id)) continue;
@@ -701,6 +718,7 @@ function expand(id) {
 
 /** Badge "−": hide again whoever this person's badge revealed (and what they revealed in turn). */
 function collapse(id) {
+  S.anchor ??= id; // collapse() recurses; keep the person that was clicked
   const revealed = S.expanded.get(id) ?? new Set();
   S.expanded.delete(id);
   const stillWanted = (r) => [...S.expanded.values()].some((set) => set.has(r));
