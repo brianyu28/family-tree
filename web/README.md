@@ -36,10 +36,16 @@ starting view with the URL parameters under [Links](#links), e.g.
 - **Load a family**: pick any file in `examples/` from the dropdown, use
   **Open…**, or drop a `.yaml` file onto the page.
 - **Focus and degrees**: double-click anyone to centre the tree on them, then
-  choose how many steps out to show (1–6, or **All**). By default a partner
-  doesn't count as a step, so you see "William and Catherine's family" rather
-  than William's alone; change this under **Options**. Partner hops can't be
-  chained for free, so an ex-partner's ex-partner still costs a step.
+  choose how many steps out to show (1–6, or **All**). A step is from parent
+  to child; under **Options → Tree settings** you choose how far away partners
+  (0 or 1 steps) and siblings (1, or 2 through a parent) are:
+  - **A partner is 0 steps away** (the default): you see "William and
+    Catherine's family" rather than William's alone. Free partner steps can't
+    be chained, so an ex-partner's ex-partner still costs a step.
+  - **A sibling is 2 steps away** (the default) counts the usual way, through
+    a parent, matching degrees of kinship (a first cousin is 4). With **1**,
+    1 step shows someone's immediate family: parents, siblings, partners and
+    children.
 - **Ancestors and descendants**: switch the **Family** menu to **Ancestors**
   (an ancestor or pedigree chart) or **Descendants** (a descendant chart,
   with partners) to show only those lines, 1–6 generations or all of them.
@@ -56,6 +62,12 @@ starting view with the URL parameters under [Links](#links), e.g.
 - **Hidden relatives**: a **+N** badge on a box counts relatives who aren't
   shown. Click it to reveal them without changing focus; the badge turns
   into **−**, which hides them again (and anyone revealed from them).
+- **Stable layout**: revealing or hiding people (badges, degrees, *Hide
+  ancestors*, the Outline) and editing keep everyone else in the same
+  order. New people go beside the relatives they were revealed from, and
+  the tree moves only to make room. **Options → Tidy layout** (or <kbd>t</kbd>) lays
+  out the current view from scratch, with the fewest crossing lines.
+  Changing the focus or loading a file always gives a tidy layout.
 - **Small screens**: on screens 820px wide or less (phones), the side panel
   starts closed so the tree gets the whole screen, and the file and editing
   buttons, legend and keyboard hints are hidden. Phones are **view-only** by
@@ -78,7 +90,7 @@ starting view with the URL parameters under [Links](#links), e.g.
   undo, and they're kept in the URL.
 - `config.skipExpansion` and `config.skipVisit` are **PNG settings**: they're
   edited under *PNG output* in the Details panel and saved in the file, but
-  don't change the web view unless **Preview PNG settings** is on (Options).
+  don’t change the web view unless **Options → Apply saved exclusions** is on.
 
 ## Relationships
 
@@ -176,10 +188,15 @@ prompt; the bar still shows.
 made there are hard to get off the device. The editing fields, add/delete
 buttons, YAML tab, file buttons and undo/redo are hidden. Add `edit=1` to the
 URL to edit anyway, or `edit=0` to make a larger screen view-only, e.g. for a
-read-only family site. **Export YAML**
+read-only family site. **Options → Export YAML**
 downloads the file in the same layout as the examples, keeping any extra
-fields, ready for [`main.py`](../README.md#usage). The **YAML** tab shows the live source and lets
+fields, ready for [`main.py`](../README.md#usage). While there are unsaved
+edits, **Options** shows a dot. The **YAML** tab shows the live source and lets
 you edit it directly.
+
+**Options → Export PNG** saves the tree as it is shown now (everyone currently
+visible, not just the part in view) as an image, without the focus,
+selection or lineage highlighting, or the badges for showing and hiding relatives.
 
 ## Keyboard
 
@@ -189,6 +206,7 @@ you edit it directly.
 | <kbd>1</kbd>–<kbd>6</kbd>, <kbd>a</kbd> | Degrees shown (<kbd>a</kbd> = all) |
 | <kbd>f</kbd> | Focus the selected person |
 | <kbd>c</kbd> / <kbd>0</kbd> | Centre on selection / fit everything |
+| <kbd>t</kbd> | Tidy layout |
 | <kbd>+</kbd> / <kbd>−</kbd> | Zoom in / out |
 | <kbd>Esc</kbd> | Clear selection and highlights |
 | <kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd> | Undo / redo |
@@ -230,6 +248,15 @@ the PNG renderer:
 - Partners someone has children with sit directly beside them; childless
   partners go further out, so a child line never drops from beside the
   wrong partner.
+- **Changes keep the order.** When the view changes but the focus doesn't,
+  blocks already shown keep their left-to-right order. A new block starts
+  at the average position of the relatives it shares a family with, and is
+  then moved to wherever it crosses the fewest lines. A block already shown
+  moves only if that removes a crossing. Everything is then shifted so the
+  people already shown stay where they were. If fewer than a third of the
+  people in the new view were shown before (e.g. going from 1 degree to
+  *All*), the view is laid out from scratch instead. **Tidy layout** does
+  that on request.
 - Horizontal positions are solved iteratively. Each block is pulled toward
   its parents and children, and isotonic regression keeps boxes from
   overlapping.

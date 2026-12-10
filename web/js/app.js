@@ -29,8 +29,9 @@ const S = {
   mode: "family", // "family" (N degrees) | "anc" (N generations up) | "desc" (N generations down)
   lineage: true, // highlight the selected person's ancestors and descendants
   showDates: true, // years line on boxes
-  partnerCost: 0,
-  respectSkipExp: false, // "Preview PNG settings": apply config.skipExpansion / skipVisit to the view
+  partnerCost: 0, // steps to a partner (0 or 1) when counting degrees
+  siblingCost: 2, // steps to a sibling (1, or 2 through a parent)
+  respectSkipExp: false, // "Apply saved exclusions": apply config.skipExpansion / skipVisit to the view
   badges: true,
   hidden: new Set(),
   hiddenAnc: new Set(), // view-only: people whose ancestors are tucked away ("Hide ancestors")
@@ -224,6 +225,7 @@ function computeVisible() {
     const dist = M.distances(S.idx, anchor, {
       maxDepth: all ? Infinity : S.degree,
       partnerCost: S.partnerCost,
+      siblingCost: S.siblingCost,
       blocked,
       noExpand,
     });
@@ -403,7 +405,7 @@ function restoreOpacity(sel) {
   sel.filter(function () { return this.style.opacity !== ""; })
     .interrupt("fade").transition("fade").duration(ms(ENTER_FADE)).style("opacity", null);
 }
-function render({ frame = null } = {}) {
+function render({ frame = null, tidy = false } = {}) {
   // Keep the person whose relatives were just shown/hidden at the same spot on screen.
   const anchorId = S.anchor;
   S.anchor = null;
@@ -411,8 +413,13 @@ function render({ frame = null } = {}) {
   S.visible = computeVisible();
   // Layout is the expensive part (~200 ms for a 125-person tree); selection and
   // highlighting don't change it, so reuse it until data, focus or visibility change.
+  // Revealing, hiding or editing keeps the current order so the tree doesn't
+  // reshuffle; a new focus, a new file or start-up (or "Tidy layout") lays it out afresh.
   const key = `${S.famVersion}|${S.focus}|${[...S.visible].sort().join("\u0000")}`;
-  if (layoutCache.key !== key) layoutCache = { key, L: computeLayout(S.family, S.visible, S.focus) };
+  if (layoutCache.key !== key || (tidy && !layoutCache.L.tidy)) {
+    const prev = S.booting ? null : S.layout;
+    layoutCache = { key, L: computeLayout(S.family, S.visible, S.focus, { prev, tidy: tidy || prev?.focus !== S.focus }) };
+  }
   const L = layoutCache.L;
   S.layout = L;
   const T = d3.transition().duration(ms(450)).ease(d3.easeCubicOut);
@@ -567,7 +574,7 @@ function render({ frame = null } = {}) {
       open: "Hide the relatives revealed here",
       anc: `Ancestors hidden (${n} relative${n === 1 ? "" : "s"} not shown) — click to show them`,
       stop: `Collapsed here (${n} relative${n === 1 ? "" : "s"} not shown) — click to expand`,
-      png: `Not expanded beyond this person: config.skipExpansion (PNG setting). Click to reveal ${n} relative${n === 1 ? "" : "s"} for now`,
+      png: `Not expanded beyond this person: saved exclusion (config.skipExpansion). Click to reveal ${n} relative${n === 1 ? "" : "s"} for now`,
       more: `${n} relative${n === 1 ? "" : "s"} not shown — click to reveal`,
     }[kind] ?? "");
   });
@@ -639,6 +646,13 @@ function refresh(opts = {}) {
   render(opts);
   renderToolbar();
   renderSide();
+}
+
+/** Lay the current view out afresh, as if it had been shown from scratch. */
+function tidyLayout() {
+  if (S.layout?.tidy) return;
+  refresh({ tidy: true });
+  toast("Layout tidied");
 }
 
 function setFocus(id, { frame = "auto" } = {}) {
@@ -766,7 +780,7 @@ function resetView() {
   $("#search").value = "";
   searchPicker.id = null;
   pop.hidden = true;
-  refresh({ frame: "fit" });
+  refresh({ frame: "fit", tidy: true });
   toast("View reset");
 }
 
@@ -903,6 +917,7 @@ function loadText(text, fileName, { fromDraft = false } = {}) {
   S.selected = S.focus;
   S.degree = family.people.size > 150 ? 3 : Infinity;
   S.prevPos = new Map();
+  S.layout = null; // a new file starts from a tidy layout
   if (!fromDraft) localStorageSafe.remove(DRAFT_KEY);
   if (!fromDraft || S.baseline == null) S.baseline = currentYaml();
   updateUnexported();
@@ -972,18 +987,110 @@ function currentYaml() {
   return M.toYaml(S.family, jsyaml.dump);
 }
 
-function exportYaml() {
-  const blob = new Blob([currentYaml()], { type: "text/yaml" });
+function exportBaseName() {
+  return S.fileName.replace(/(\.edited)?\.ya?ml$/i, "") + (S.dirty ? ".edited" : "");
+}
+
+function download(blob, fileName) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = S.fileName.replace(/(\.edited)?\.ya?ml$/i, "") + (S.dirty ? ".edited" : "") + ".yaml";
+  a.download = fileName;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  toast(`Downloaded ${a.download}`);
+  toast(`Downloaded ${fileName}`);
+}
+
+function exportYaml() {
+  download(new Blob([currentYaml()], { type: "text/yaml" }), exportBaseName() + ".yaml");
   S.baseline = currentYaml();
   updateUnexported();
+}
+
+// Presentation properties copied from the live tree onto the exported copy, so
+// the PNG matches what's on screen (CSS variables, theme, highlights) without
+// the stylesheet.
+const PNG_STYLE_PROPS = [
+  "fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray",
+  "stroke-linecap", "stroke-linejoin", "opacity", "visibility", "display",
+  "font-family", "font-size", "font-weight", "font-style", "font-variant-numeric",
+  "letter-spacing", "text-anchor", "dominant-baseline",
+];
+// Classes that show the focus and current selection (path, lineage, ring), left out of the PNG.
+const PNG_SELECTION_CLASSES = ["focus", "has-path", "on-path", "lineage", "selected", "flash"];
+const PNG_MAX_PIXELS = 16e6, PNG_MAX_SIDE = 16000, PNG_SCALE = 2, PNG_PAD = 24;
+
+// Render the whole tree as currently shown (every visible person, not just the
+// part in view) to a PNG.
+async function exportPng() {
+  const src = view.node();
+  if (!S.layout?.nodes.length) { toast("Nothing to export"); return; }
+  const clone = src.cloneNode(true);
+  clone.removeAttribute("transform");
+  const srcEls = [src, ...src.querySelectorAll("*")];
+  const cloneEls = [clone, ...clone.querySelectorAll("*")];
+  // Export as if nothing were focused or selected and without the web-only badges: drop
+  // selection highlights and hide badges while measuring and reading styles,
+  // then put everything back (synchronously, so nothing repaints).
+  const stripped = srcEls.map((el) => {
+    const had = PNG_SELECTION_CLASSES.filter((c) => el.classList?.contains(c));
+    if (had.length) el.classList.remove(...had);
+    return had;
+  });
+  const badges = [...src.querySelectorAll(".badge")];
+  badges.forEach((b) => { b.style.display = "none"; });
+  let bb;
+  try {
+    bb = src.getBBox();
+    srcEls.forEach((el, i) => {
+      const cs = getComputedStyle(el);
+      const out = cloneEls[i];
+      out.removeAttribute("class");
+      out.setAttribute("style", PNG_STYLE_PROPS.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(";"));
+    });
+  } finally {
+    badges.forEach((b) => { b.style.display = ""; });
+    srcEls.forEach((el, i) => { if (stripped[i].length) el.classList.add(...stripped[i]); });
+  }
+  const x = bb.x - PNG_PAD, y = bb.y - PNG_PAD, w = bb.width + PNG_PAD * 2, h = bb.height + PNG_PAD * 2;
+  // Drop click targets, tooltips and badges: they're only useful on the web.
+  srcEls.forEach((el, i) => {
+    if (el.classList?.contains("hit") || el.classList?.contains("badge") || el.tagName === "title") cloneEls[i].remove();
+  });
+
+  const bg = getComputedStyle($("#stage")).backgroundColor;
+  const NS = "http://www.w3.org/2000/svg";
+  const out = document.createElementNS(NS, "svg");
+  out.setAttribute("xmlns", NS);
+  out.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+  out.setAttribute("width", w);
+  out.setAttribute("height", h);
+  const rect = document.createElementNS(NS, "rect");
+  Object.entries({ x, y, width: w, height: h, fill: bg }).forEach(([k, v]) => rect.setAttribute(k, v));
+  out.append(rect, clone);
+
+  const scale = Math.min(PNG_SCALE, Math.sqrt(PNG_MAX_PIXELS / (w * h)), PNG_MAX_SIDE / w, PNG_MAX_SIDE / h);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(out)], { type: "image/svg+xml" }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+  } catch {
+    toast("Couldn't render the PNG");
+    return;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  canvas.toBlob((blob) => {
+    if (blob) download(blob, exportBaseName() + ".png");
+    else toast("Couldn't render the PNG");
+  }, "image/png");
 }
 
 /** True if exporting now would produce something different from what was loaded or last exported. */
@@ -1162,9 +1269,11 @@ function renderToolbar() {
   $("#deg-unit").textContent = !S.focus ? "— no focus:" : gens ? (S.degree === 1 ? "generation of" : "generations of") : (S.degree === 1 ? "degree from" : "degrees from");
   $("#focus-chip").textContent = S.focus ? name(S.focus) : "everyone shown";
   $(".focus-wrap").classList.toggle("none", !S.focus);
+  $("#tidy-btn").disabled = !!S.layout?.tidy;
   $("#undo-btn").disabled = !S.history.length;
   $("#redo-btn").disabled = !S.future.length;
-  $("#export-btn").textContent = S.dirty ? "Export YAML •" : "Export YAML";
+  $("#export-note").textContent = S.dirty ? "unsaved edits" : "";
+  $("#menu").classList.toggle("dirty", S.dirty);
   document.title = `${S.dirty ? "• " : ""}${fileTitles.has(S.fileName) ? fileTitle() : `${S.fileName} — Family Tree`}`;
   const sel = $("#file-select");
   sel.value = [...sel.options].some((o) => o.value === S.fileName) ? S.fileName : "";
@@ -1184,7 +1293,19 @@ $("#mode-select").onchange = (e) => {
 };
 $("#focus-clear").onclick = clearFocus;
 $("#focus-chip").onclick = () => { if (S.focus) { select(S.focus); centerOn(S.focus); } else if (S.selected) setFocus(S.selected); };
-$("#opt-partner").onchange = (e) => { S.partnerCost = e.target.checked ? 1 : 0; refresh({ frame: "auto" }); };
+// Steps to a partner / sibling: a two-way choice each
+for (const [sel, key] of [["#opt-partner", "partnerCost"], ["#opt-sibling", "siblingCost"]]) {
+  const seg = $(sel);
+  const sync = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(Number(b.dataset.cost) === S[key])));
+  seg.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-cost]");
+    if (!b || Number(b.dataset.cost) === S[key]) return;
+    S[key] = Number(b.dataset.cost);
+    sync();
+    refresh({ frame: "auto" });
+  });
+  sync();
+}
 $("#opt-skipexp").onchange = (e) => { S.respectSkipExp = e.target.checked; refresh({ frame: "auto" }); };
 $("#opt-badges").onchange = (e) => { S.badges = e.target.checked; render(); };
 $("#opt-lineage").onchange = (e) => { S.lineage = e.target.checked; render(); };
@@ -1193,7 +1314,14 @@ $("#opt-motion").checked = motion;
 $("#opt-motion").onchange = (e) => { motion = e.target.checked; };
 $("#undo-btn").onclick = undo;
 $("#redo-btn").onclick = redo;
-$("#export-btn").onclick = exportYaml;
+// Menu: actions close it; settings leave it open so several can be changed.
+const menu = $("#menu");
+const closeMenu = () => { menu.open = false; };
+$("#tidy-btn").onclick = () => { closeMenu(); tidyLayout(); };
+$("#export-btn").onclick = () => { closeMenu(); exportYaml(); };
+$("#export-png-btn").onclick = () => { closeMenu(); exportPng(); };
+document.addEventListener("pointerdown", (e) => { if (menu.open && !menu.contains(e.target)) closeMenu(); });
+menu.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenu(); menu.querySelector("summary").focus(); } });
 $("#side-btn").onclick = () => {
   if (document.body.classList.contains("side-closed")) openSide();
   else { document.body.classList.add("side-closed"); syncUrl(); renderPeek(); }
@@ -1251,6 +1379,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "Escape") { S.path = null; S.ancestry = null; S.selected = null; S.selRel = null; refresh(); }
   else if (e.key === "f" && S.selected) setFocus(S.selected);
   else if (e.key === "0") frameView("fit");
+  else if (e.key === "t") tidyLayout();
   else if (e.key === "c" && S.selected) centerOn(S.selected);
   else if (/^[1-6]$/.test(e.key)) { S.degree = Number(e.key); ensureFocus(); refresh({ frame: "auto" }); }
   else if (e.key === "a") { S.degree = Infinity; ensureFocus(); refresh({ frame: "auto" }); }
@@ -1566,7 +1695,7 @@ function renderPerson() {
     <h4>Custom fields</h4>
     ${customFieldsHtml(p, M.PERSON_FIELDS, "person")}
     <h4>PNG output</h4>
-    <p class="small muted" style="margin:0 0 4px">Saved in the file for the PNG generator. They don’t change this view unless you turn on “Preview PNG settings” under Options.</p>
+    <p class="small muted" style="margin:0 0 4px">Saved in the file for the PNG generator. They don’t change this view unless you turn on “Apply saved exclusions” in Options.</p>
     <label class="check"><input type="checkbox" data-act="skipexp" ${f.config.skipExpansion.includes(id) ? "checked" : ""}/> <span>Don’t expand beyond this person <code class="muted">skipExpansion</code></span></label>
     <label class="check"><input type="checkbox" data-act="skipvisit" ${f.config.skipVisit.includes(id) ? "checked" : ""}/> <span>Omit from the PNG <code class="muted">skipVisit</code></span></label>`)}
 
@@ -1688,8 +1817,8 @@ function bindPersonPane(pane) {
         if (t.checked) list.push(id);
         f.config[key] = list;
       });
-      if (key === "skipVisit") toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (preview it under Options)"}` : "Removed from skipVisit");
-      else toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (preview it under Options)"}` : "Removed from skipExpansion");
+      if (key === "skipVisit") toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (Options → Apply saved exclusions shows it here)"}` : "Removed from skipVisit");
+      else toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (Options → Apply saved exclusions shows it here)"}` : "Removed from skipExpansion");
     }
   };
 }
@@ -2129,7 +2258,7 @@ window.addEventListener("resize", () => {});
   if (["person", "relate", "outline", "yaml"].includes(tab)) S.tab = tab;
   S.booting = false;
   setTab(S.tab);
-  refresh();
+  refresh({ tidy: true });
   S.initialView = { fileName: S.fileName, focus: S.focus, mode: S.mode, degree: S.degree, selected: S.selected,
     hiddenAnc: [...S.hiddenAnc], stopAt: [...S.stopAt] };
   if (S.tab === "relate" && relPickA.id && relPickB.id && S.path) render({ frame: "fit" });
