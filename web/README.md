@@ -37,7 +37,7 @@ starting view with the URL parameters under [Links](#links), e.g.
   **Open…**, or drop a `.yaml` file onto the page.
 - **Focus and degrees**: double-click anyone to centre the tree on them, then
   choose how many steps out to show (1–6, or **All**). A step is from parent
-  to child; under **Menu → Tree settings** you choose how far away partners
+  to child; under **Options → Tree settings** you choose how far away partners
   (0 or 1 steps) and siblings (1, or 2 through a parent) are:
   - **A partner is 0 steps away** (the default): you see "William and
     Catherine's family" rather than William's alone. Free partner steps can't
@@ -58,14 +58,14 @@ starting view with the URL parameters under [Links](#links), e.g.
   on the selected person.
 - **Lineage**: selecting someone highlights their lines up through all their
   ancestors and down through all their descendants. Turn this off under
-  **Menu**.
+  **Options**.
 - **Hidden relatives**: a **+N** badge on a box counts relatives who aren't
   shown. Click it to reveal them without changing focus; the badge turns
   into **−**, which hides them again (and anyone revealed from them).
 - **Stable layout**: revealing or hiding people (badges, degrees, *Hide
   ancestors*, the Outline) and editing keep everyone else in the same
   order. New people go beside the relatives they were revealed from, and
-  the tree moves only to make room. **Menu → Tidy layout** (or <kbd>t</kbd>) lays
+  the tree moves only to make room. **Options → Tidy layout** (or <kbd>t</kbd>) lays
   out the current view from scratch, with the fewest crossing lines.
   Changing the focus or loading a file always gives a tidy layout.
 - **Small screens**: on screens 820px wide or less (phones), the side panel
@@ -76,7 +76,7 @@ starting view with the URL parameters under [Links](#links), e.g.
   person) at the bottom; tap it, or **☰**, for their full details.
 - **Zoom**: scroll or pinch, or use the zoom bar in the bottom-right corner
   (**−**, slider, **+**, **Fit**).
-- **Animation**: view changes animate; turn this off under **Menu**
+- **Animation**: view changes animate; turn this off under **Options**
   (**Animate changes**). It starts off if your system asks for reduced
   motion.
 - **Find**: press <kbd>/</kbd> and type any part of a name, secondary name or
@@ -90,7 +90,7 @@ starting view with the URL parameters under [Links](#links), e.g.
   undo, and they're kept in the URL.
 - `config.skipExpansion` and `config.skipVisit` are **PNG settings**: they're
   edited under *PNG output* in the Details panel and saved in the file, but
-  don’t change the web view unless **Menu → Apply saved exclusions** is on.
+  don’t change the web view unless **Options → Apply saved exclusions** is on.
 
 ## Relationships
 
@@ -124,7 +124,7 @@ viewer shows and edits these:
 
 | Field | Shown as |
 | --- | --- |
-| `born`, `died` | Dates; a years line on each box (toggle under **Menu**) |
+| `born`, `died` | Dates; a years line on each box (toggle under **Options**) |
 | `birthPlace`, `deathPlace` | With the dates in the Details panel |
 | `burialPlace`, `burialPlot` | “Buried …” in the Details panel, with a map link for the place, e.g. `"Green-Wood Cemetery, Brooklyn, NY"` and `"Lot 16874, Grave 139"` |
 | `maidenName`, `previousName` | “née …” under the name; both are searchable |
@@ -188,11 +188,15 @@ prompt; the bar still shows.
 made there are hard to get off the device. The editing fields, add/delete
 buttons, YAML tab, file buttons and undo/redo are hidden. Add `edit=1` to the
 URL to edit anyway, or `edit=0` to make a larger screen view-only, e.g. for a
-read-only family site. **Menu → Export YAML**
+read-only family site. **Options → Export YAML**
 downloads the file in the same layout as the examples, keeping any extra
 fields, ready for [`main.py`](../README.md#usage). While there are unsaved
-edits, **Menu** shows a dot. The **YAML** tab shows the live source and lets
+edits, **Options** shows a dot. The **YAML** tab shows the live source and lets
 you edit it directly.
+
+**Options → Export PNG** saves the tree as it is shown now (everyone currently
+visible, not just the part in view) as an image, without the focus,
+selection or lineage highlighting, or the badges for showing and hiding relatives.
 
 ## Keyboard
 

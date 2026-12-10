@@ -987,18 +987,110 @@ function currentYaml() {
   return M.toYaml(S.family, jsyaml.dump);
 }
 
-function exportYaml() {
-  const blob = new Blob([currentYaml()], { type: "text/yaml" });
+function exportBaseName() {
+  return S.fileName.replace(/(\.edited)?\.ya?ml$/i, "") + (S.dirty ? ".edited" : "");
+}
+
+function download(blob, fileName) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = S.fileName.replace(/(\.edited)?\.ya?ml$/i, "") + (S.dirty ? ".edited" : "") + ".yaml";
+  a.download = fileName;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  toast(`Downloaded ${a.download}`);
+  toast(`Downloaded ${fileName}`);
+}
+
+function exportYaml() {
+  download(new Blob([currentYaml()], { type: "text/yaml" }), exportBaseName() + ".yaml");
   S.baseline = currentYaml();
   updateUnexported();
+}
+
+// Presentation properties copied from the live tree onto the exported copy, so
+// the PNG matches what's on screen (CSS variables, theme, highlights) without
+// the stylesheet.
+const PNG_STYLE_PROPS = [
+  "fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray",
+  "stroke-linecap", "stroke-linejoin", "opacity", "visibility", "display",
+  "font-family", "font-size", "font-weight", "font-style", "font-variant-numeric",
+  "letter-spacing", "text-anchor", "dominant-baseline",
+];
+// Classes that show the focus and current selection (path, lineage, ring), left out of the PNG.
+const PNG_SELECTION_CLASSES = ["focus", "has-path", "on-path", "lineage", "selected", "flash"];
+const PNG_MAX_PIXELS = 16e6, PNG_MAX_SIDE = 16000, PNG_SCALE = 2, PNG_PAD = 24;
+
+// Render the whole tree as currently shown (every visible person, not just the
+// part in view) to a PNG.
+async function exportPng() {
+  const src = view.node();
+  if (!S.layout?.nodes.length) { toast("Nothing to export"); return; }
+  const clone = src.cloneNode(true);
+  clone.removeAttribute("transform");
+  const srcEls = [src, ...src.querySelectorAll("*")];
+  const cloneEls = [clone, ...clone.querySelectorAll("*")];
+  // Export as if nothing were focused or selected and without the web-only badges: drop
+  // selection highlights and hide badges while measuring and reading styles,
+  // then put everything back (synchronously, so nothing repaints).
+  const stripped = srcEls.map((el) => {
+    const had = PNG_SELECTION_CLASSES.filter((c) => el.classList?.contains(c));
+    if (had.length) el.classList.remove(...had);
+    return had;
+  });
+  const badges = [...src.querySelectorAll(".badge")];
+  badges.forEach((b) => { b.style.display = "none"; });
+  let bb;
+  try {
+    bb = src.getBBox();
+    srcEls.forEach((el, i) => {
+      const cs = getComputedStyle(el);
+      const out = cloneEls[i];
+      out.removeAttribute("class");
+      out.setAttribute("style", PNG_STYLE_PROPS.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(";"));
+    });
+  } finally {
+    badges.forEach((b) => { b.style.display = ""; });
+    srcEls.forEach((el, i) => { if (stripped[i].length) el.classList.add(...stripped[i]); });
+  }
+  const x = bb.x - PNG_PAD, y = bb.y - PNG_PAD, w = bb.width + PNG_PAD * 2, h = bb.height + PNG_PAD * 2;
+  // Drop click targets, tooltips and badges: they're only useful on the web.
+  srcEls.forEach((el, i) => {
+    if (el.classList?.contains("hit") || el.classList?.contains("badge") || el.tagName === "title") cloneEls[i].remove();
+  });
+
+  const bg = getComputedStyle($("#stage")).backgroundColor;
+  const NS = "http://www.w3.org/2000/svg";
+  const out = document.createElementNS(NS, "svg");
+  out.setAttribute("xmlns", NS);
+  out.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+  out.setAttribute("width", w);
+  out.setAttribute("height", h);
+  const rect = document.createElementNS(NS, "rect");
+  Object.entries({ x, y, width: w, height: h, fill: bg }).forEach(([k, v]) => rect.setAttribute(k, v));
+  out.append(rect, clone);
+
+  const scale = Math.min(PNG_SCALE, Math.sqrt(PNG_MAX_PIXELS / (w * h)), PNG_MAX_SIDE / w, PNG_MAX_SIDE / h);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(out)], { type: "image/svg+xml" }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+  } catch {
+    toast("Couldn't render the PNG");
+    return;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  canvas.toBlob((blob) => {
+    if (blob) download(blob, exportBaseName() + ".png");
+    else toast("Couldn't render the PNG");
+  }, "image/png");
 }
 
 /** True if exporting now would produce something different from what was loaded or last exported. */
@@ -1227,6 +1319,7 @@ const menu = $("#menu");
 const closeMenu = () => { menu.open = false; };
 $("#tidy-btn").onclick = () => { closeMenu(); tidyLayout(); };
 $("#export-btn").onclick = () => { closeMenu(); exportYaml(); };
+$("#export-png-btn").onclick = () => { closeMenu(); exportPng(); };
 document.addEventListener("pointerdown", (e) => { if (menu.open && !menu.contains(e.target)) closeMenu(); });
 menu.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenu(); menu.querySelector("summary").focus(); } });
 $("#side-btn").onclick = () => {
@@ -1602,7 +1695,7 @@ function renderPerson() {
     <h4>Custom fields</h4>
     ${customFieldsHtml(p, M.PERSON_FIELDS, "person")}
     <h4>PNG output</h4>
-    <p class="small muted" style="margin:0 0 4px">Saved in the file for the PNG generator. They don’t change this view unless you turn on “Apply saved exclusions” in the Menu.</p>
+    <p class="small muted" style="margin:0 0 4px">Saved in the file for the PNG generator. They don’t change this view unless you turn on “Apply saved exclusions” in Options.</p>
     <label class="check"><input type="checkbox" data-act="skipexp" ${f.config.skipExpansion.includes(id) ? "checked" : ""}/> <span>Don’t expand beyond this person <code class="muted">skipExpansion</code></span></label>
     <label class="check"><input type="checkbox" data-act="skipvisit" ${f.config.skipVisit.includes(id) ? "checked" : ""}/> <span>Omit from the PNG <code class="muted">skipVisit</code></span></label>`)}
 
@@ -1724,8 +1817,8 @@ function bindPersonPane(pane) {
         if (t.checked) list.push(id);
         f.config[key] = list;
       });
-      if (key === "skipVisit") toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (Menu → Apply saved exclusions shows it here)"}` : "Removed from skipVisit");
-      else toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (Menu → Apply saved exclusions shows it here)"}` : "Removed from skipExpansion");
+      if (key === "skipVisit") toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (Options → Apply saved exclusions shows it here)"}` : "Removed from skipVisit");
+      else toast(t.checked ? `Saved for the PNG${S.respectSkipExp ? "" : " (Options → Apply saved exclusions shows it here)"}` : "Removed from skipExpansion");
     }
   };
 }

@@ -43,13 +43,16 @@
       <button id="undo-btn" title="Undo (⌘Z)" aria-label="Undo">↶</button>
       <button id="redo-btn" title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
       <details class="menu" id="menu">
-        <summary title="Tidy layout, export, and view settings">Menu <span class="caret-down" aria-hidden="true">▾</span></summary>
+        <summary title="Tidy layout, export, and view settings">Options <span class="caret-down" aria-hidden="true">▾</span></summary>
         <div class="menu-pop">
           <button class="menu-item" id="tidy-btn" title="Revealing or hiding people keeps everyone else in place; this lays the tree out afresh">
             <span>Tidy layout</span><span class="menu-note" id="tidy-note"><kbd>t</kbd></span>
           </button>
           <button class="menu-item" id="export-btn" title="Download the tree as YAML">
             <span>Export YAML</span><span class="menu-note" id="export-note"></span>
+          </button>
+          <button class="menu-item" id="export-png-btn" title="Download the tree as it's shown now (every visible person) as a PNG image">
+            <span>Export PNG</span>
           </button>
 
           <fieldset>
