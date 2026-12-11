@@ -10,7 +10,9 @@
 //     rigid block (the hub in the middle, partners alternating either side).
 //  3. Ordering, one of two ways:
 //     - tidy: DFS seed orders refined by barycentre sweeps, swaps of
-//       neighbouring blocks and sifting, keeping the fewest edge crossings;
+//       neighbouring blocks and sifting, then the best moved a whole branch
+//       of the family at a time, keeping the fewest edge crossings (and
+//       families whose children interleave, which count extra);
 //     - keeping order (given the previous layout): blocks already shown keep
 //       their left-to-right order, so revealing or hiding people doesn't
 //       reshuffle everyone else. New blocks start beside the relatives they
@@ -31,6 +33,14 @@ const CROSSING = 1e6;
 // Keep the previous order only when at least this share of a component was
 // already shown; past that (e.g. "1 degree" → "All") a tidy layout is better.
 const KEEP_ORDER_MIN_SHARED = 1 / 3;
+// Extra cost, in crossings, of two families whose children are interleaved
+const INTERLEAVED = 2;
+// Tie-breaker cost of a sibling to the left of the one listed before them
+const OUT_OF_ORDER = 1e-3;
+// Packs a line's drop slot and child slot into one sortable number (see `crossings`)
+const KEY = 1 << 16;
+// Spots either side of its barycentre tried for each further row of a branch being moved
+const GROUP_WINDOW = 2;
 
 export const DIM = {
   W: 164, H: 62,
@@ -63,7 +73,7 @@ export function computeLayout(family, visible, focus, { prev = null, tidy = fals
   for (const members of comps) {
     members.sort((a, b) => fileRank.get(a) - fileRank.get(b));
     const set = new Set(members);
-    const G = componentGraph(members, unions.filter((u) => set.has(u.partners[0] ?? u.children[0])), gen, hop);
+    const G = componentGraph(members, unions.filter((u) => set.has(u.partners[0] ?? u.children[0])), gen, hop, focus);
     const shared = members.filter((m) => anchor.has(m)).length;
     const keep = shared > 0 && shared >= members.length * KEEP_ORDER_MIN_SHARED;
     if (keep) allTidy = false;
@@ -126,7 +136,7 @@ function generations(order, unions, focus) {
 // 2. Blocks: the component's people grouped into rigid partner blocks, with
 // the lookups the later steps share.
 
-function componentGraph(members, unions, gen, hop) {
+function componentGraph(members, unions, gen, hop, focus) {
   const rank = new Map(members.map((id, i) => [id, i]));
   const adj = new Map(members.map((m) => [m, []])); // partners in the same generation
   const kidPairs = new Set();
@@ -155,11 +165,30 @@ function componentGraph(members, unions, gen, hop) {
   const childUnionsOf = groupBy(unions.filter((u) => u.children.length), (u) => u.partners);
   for (const b of blocks) b.childUnions = unions.filter((u) => u.children.length && u.partners.some((p) => blockOf.get(p) === b));
 
+  const families = groupBy(unions.filter((u) => u.partners.length && u.children.length), (u) => [gen.get(u.partners[0])]);
+  // Lines of each gap, ready to measure: the parents, and each child with its pull
+  // (people by index; children as index, pull pairs)
+  const index = new Map(members.map((id, i) => [id, i]));
+  const gapLines = new Map([...families].map(([k, fams]) => [k, fams.map((u) => ({
+    partners: u.partners.map((p) => index.get(p)),
+    children: u.children.filter((c) => gen.get(c) === k + 1).flatMap((c) => [index.get(c), 0.5 ** (hop.get(c) - blockOf.get(c).minHop)]),
+  }))]));
+  const gapsTouching = new Map();
+  for (const [k, fams] of families) for (const u of fams) {
+    for (const id of [...u.partners, ...u.children]) {
+      const g = gen.get(id);
+      (gapsTouching.get(g) ?? gapsTouching.set(g, new Set()).get(g)).add(k);
+    }
+  }
+
   return {
     unions, gen, blocks, blockOf, parentUnionsOf, childUnionsOf,
+    focus: members.includes(focus) ? focus : null,
     gens: [...new Set(blocks.map((b) => b.gen))].sort((a, b) => a - b),
     // Families by their parents' generation, for counting crossings
-    families: groupBy(unions.filter((u) => u.partners.length && u.children.length), (u) => [gen.get(u.partners[0])]),
+    families, gapLines, index,
+    // Gaps (keys of `families`) whose cost depends on the order of generation g
+    gapsTouching: (g) => gapsTouching.get(g) ?? [],
     // Within a couple, the member closer to the focus pulls twice as hard toward
     // their own parents, so the focus's bloodline stays together and in-law
     // families get the longer lines.
@@ -206,57 +235,103 @@ function arrangeBlock(comp, adj, rank, withKids) {
 // ---------------------------------------------------------------------------
 // 3. Ordering: the blocks of each generation, left to right.
 
-/** Rows of blocks (generation → blocks), plus their cost: crossings first, then line length. */
+/**
+ * Rows of blocks (generation → blocks), plus their cost: crossings first, then
+ * line length. The cost is kept per gap between two generations, so a change
+ * to one row only re-measures the gaps next to it.
+ */
 class Ordering {
   constructor(G, rows) {
     this.G = G;
     this.rows = rows;
-    this.cost = this.measure();
+    this.recount();
   }
 
-  /** Slot (index within its row) of every person. */
-  slots() {
-    const s = new Map();
-    for (const row of this.rows.values()) {
-      let i = 0;
-      for (const b of row) for (const m of b.members) s.set(m, i++);
-    }
-    return s;
+  /** Re-measure everything: every slot (index within its row) and every gap. */
+  recount() {
+    this.s = new Float64Array(this.G.blocks.length ? this.G.index.size : 0).fill(NaN); // slot by person index; NaN: not in a row
+    for (const g of this.rows.keys()) this.refreshRow(g);
+    this.gaps = new Map([...this.G.families.keys()].map((g) => [g, this.gapCost(g)]));
+    this.cost = sum(this.gaps.values());
+    return this.cost;
   }
 
-  /** Edge crossings × CROSSING + total parent→child distance in slots, weighted toward the focus's line (see `pull`). */
-  measure() {
-    const { G } = this, s = this.slots();
-    let crossings = 0, length = 0;
-    for (const [g, fams] of G.families) {
-      const edges = [];
-      for (const u of fams) {
-        const d = dropSlot(u, s);
-        for (const c of u.children) if (G.gen.get(c) === g + 1) {
-          edges.push([d, s.get(c)]);
-          length += G.pull(G.blockOf.get(c), c) * Math.abs(d - s.get(c));
-        }
+  refreshRow(g) {
+    let i = 0;
+    const { s } = this, { index } = this.G;
+    for (const b of this.rows.get(g) ?? []) for (const m of b.members) s[index.get(m)] = i++;
+  }
+
+  /** Total cost if row `g` were re-measured now, without keeping it (see `commitRow`). */
+  evalRow(g) {
+    this.refreshRow(g);
+    let c = this.cost;
+    for (const k of this.G.gapsTouching(g)) c += this.gapCost(k) - this.gaps.get(k);
+    return c;
+  }
+
+  /** Re-measure row `g` and keep it. */
+  commitRow(g) {
+    this.refreshRow(g);
+    for (const k of this.G.gapsTouching(g)) this.gaps.set(k, this.gapCost(k));
+    this.cost = sum(this.gaps.values());
+    return this.cost;
+  }
+
+  /**
+   * Edge crossings × CROSSING + total parent→child distance in slots, weighted
+   * toward the focus's line (see `pull`), for the lines from generation `g` to
+   * `g + 1`. Lines to anyone not in a row just now are skipped.
+   */
+  gapCost(g) {
+    const { s } = this;
+    const lines = this.G.gapLines.get(g);
+    if (!lines) return 0;
+    const keys = this.keyBuf ??= new Float64Array(this.G.index.size);
+    const spans = this.spanBuf ??= [];
+    let length = 0, n = 0, m = 0;
+    for (const { partners, children } of lines) {
+      let d = 0;
+      for (const p of partners) d += s[p];
+      if (Number.isNaN(d)) continue;
+      d /= partners.length;
+      let last = -Infinity, lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < children.length; k += 2) {
+        const v = s[children[k]];
+        if (Number.isNaN(v)) continue;
+        // sortable by drop slot, then child slot (drop slots are averages of up to a few slots; ×12 makes them whole)
+        keys[n++] = Math.round(d * 12) * KEY + v;
+        length += children[k + 1] * Math.abs(d - v);
+        // siblings out of their order in the file (usually birth order)
+        if (v < last) length += OUT_OF_ORDER;
+        last = v;
+        lo = Math.min(lo, v); hi = Math.max(hi, v);
       }
-      for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) {
-        if ((edges[i][0] - edges[j][0]) * (edges[i][1] - edges[j][1]) < 0) crossings++;
-      }
+      if (hi > lo) { const sp = spans[m++] ??= [0, 0]; sp[0] = lo; sp[1] = hi; }
     }
-    return crossings * CROSSING + length;
+    // Two families' children overlapping without one inside the other: each
+    // family is split by the other, which reads worse than the crossings alone
+    let interleaved = 0;
+    for (let i = 0; i < m; i++) for (let j = 0; j < m; j++) {
+      const a = spans[i], b = spans[j];
+      if (a[0] < b[0] && b[0] < a[1] && a[1] < b[1]) interleaved++;
+    }
+    return (crossings(keys.subarray(0, n)) + INTERLEAVED * interleaved) * CROSSING + length;
   }
 
-  /** Apply a move that is its own inverse; keep it only if it lowers the cost by more than `need`. */
-  attempt(move, need = 0) {
+  /** Apply a move to row `g` that is its own inverse; keep it only if it lowers the cost by more than `need`. */
+  attempt(g, move, need = 0) {
     move();
-    const c = this.measure();
-    if (c < this.cost - need) { this.cost = c; return true; }
+    if (this.evalRow(g) < this.cost - need) { this.commitRow(g); return true; }
     move();
+    this.refreshRow(g);
     return false;
   }
 
   snapshot() { return { cost: this.cost, rows: [...this.rows].map(([g, r]) => [g, r.map((b) => [b, [...b.members]])]) }; }
-  restore({ cost, rows }) {
-    this.cost = cost;
+  restore({ rows }) {
     this.rows = new Map(rows.map(([g, r]) => [g, r.map(([b, m]) => { b.members = [...m]; return b; })]));
+    this.recount();
   }
 
   /** Barycentre sweeps, alternately down (toward parents) and up (toward children); keeps the best ordering seen. */
@@ -266,20 +341,45 @@ class Ordering {
     for (let it = 0; it < iterations; it++) {
       const down = it % 2 === 0;
       for (const g of down ? G.gens.slice(1) : G.gens.slice(0, -1).reverse()) {
-        const s = this.slots();
+        const s = this.slotMap();
         const key = (b) => (down ? this.parentBary(b, s) : this.childBary(b, s))
           // blocks without information stay near their current slot
           ?? s.get(b.members[0]) + (b.members.length - 1) / 2;
         this.rows.set(g, sortBy(this.rows.get(g), key));
       }
       this.orient(down);
-      this.cost = this.measure();
-      if (this.cost < best.cost) best = this.snapshot();
+      if (this.recount() < best.cost) best = this.snapshot();
     }
     this.restore(best);
     this.orient(true);
-    this.cost = this.measure();
-    if (this.cost > best.cost) this.restore(best);
+    if (this.recount() > best.cost) this.restore(best);
+  }
+
+  /** Fresh slots of everyone in the rows as they stand. */
+  slotMap() {
+    const s = new Map();
+    for (const row of this.rows.values()) {
+      let i = 0;
+      for (const b of row) for (const m of b.members) s.set(m, i++);
+    }
+    return s;
+  }
+
+  /** Mean slot of `b`'s parents' or children's lines in generation `g` (above or below), or null. */
+  baryToward(b, g) {
+    const { G } = this, vals = [];
+    const at = (id) => this.s[G.index.get(id)];
+    for (const m of b.members) {
+      if (g < b.gen) {
+        for (const u of G.parentsOf(m)) {
+          const d = avg(u.partners.map(at));
+          if (u.partners.every((p) => G.gen.get(p) === g) && !Number.isNaN(d)) vals.push(d);
+        }
+      } else {
+        for (const u of G.childrenOf(m)) for (const c of u.children) if (G.gen.get(c) === g && !Number.isNaN(at(c))) vals.push(at(c));
+      }
+    }
+    return vals.length ? avg(vals) : null;
   }
 
   parentBary(b, s) {
@@ -301,7 +401,7 @@ class Ordering {
 
   /** Flip blocks whose members' parents (or children) mostly lie in the opposite order. */
   orient(useParents) {
-    const { G } = this, s = this.slots();
+    const { G } = this, s = this.slotMap();
     for (const b of G.blocks) {
       if (b.members.length < 2) continue;
       const pref = b.members.map((m) => {
@@ -318,10 +418,10 @@ class Ordering {
   transpose(passes = 6) {
     for (let pass = 0; pass < passes; pass++) {
       let improved = false;
-      for (const row of this.rows.values()) {
+      for (const [g, row] of this.rows) {
         for (let i = 0; i < row.length; i++) {
-          if (i + 1 < row.length && this.attempt(() => { [row[i], row[i + 1]] = [row[i + 1], row[i]]; })) improved = true;
-          if (row[i].members.length > 1 && this.attempt(() => row[i].members.reverse())) improved = true;
+          if (i + 1 < row.length && this.attempt(g, () => { [row[i], row[i + 1]] = [row[i + 1], row[i]]; })) improved = true;
+          if (row[i].members.length > 1 && this.attempt(g, () => row[i].members.reverse())) improved = true;
         }
       }
       if (!improved) break;
@@ -335,7 +435,7 @@ class Ordering {
    */
   sift(need = () => 0) {
     let moved = false;
-    for (const row of this.rows.values()) {
+    for (const [g, row] of this.rows) {
       for (const b of [...row]) {
         const from = row.indexOf(b);
         row.splice(from, 1);
@@ -343,60 +443,186 @@ class Ordering {
         for (let i = 0; i <= row.length; i++) {
           if (i === from) continue;
           row.splice(i, 0, b);
-          const c = this.measure();
+          const c = this.evalRow(g);
           if (c < bestCost) { bestCost = c; bestPos = i; }
           row.splice(i, 1);
         }
         row.splice(bestPos, 0, b);
-        if (bestPos !== from) { this.cost = bestCost; moved = true; }
+        this.commitRow(g);
+        if (bestPos !== from) moved = true;
       }
     }
     return moved;
   }
+
+  /**
+   * Move a whole branch of the family (`group`, blocks joined to the rest by a
+   * single line; see `branches`) at once, which sifting single blocks can't:
+   * moving any one of them alone only adds crossings. The branch stays in
+   * order and together in each row. Every spot in its row `first` is tried,
+   * the other rows following wherever their lines to the rows already placed
+   * cost least. Keeps the cheapest if it beats the current order.
+   */
+  moveGroup(group, first) {
+    const before = this.snapshot();
+    const runs = new Map();
+    for (const [g, row] of this.rows) {
+      const run = row.filter((b) => group.has(b));
+      if (run.length) runs.set(g, run);
+    }
+    const gens = [...runs.keys()].sort((a, b) => Math.abs(a - first) - Math.abs(b - first) || a - b);
+    const lift = () => {
+      for (const [g, run] of runs) {
+        this.rows.set(g, this.rows.get(g).filter((b) => !group.has(b)));
+        for (const b of run) for (const m of b.members) this.s[this.G.index.get(m)] = NaN;
+      }
+      for (const g of gens) this.commitRow(g);
+    };
+    const place = (i0) => {
+      for (const g of gens) {
+        const row = this.rows.get(g), run = runs.get(g);
+        let bestI = i0, bestC = Infinity;
+        if (g !== first) {
+          // Aim at the run's barycentre toward the rows already placed, and try a few spots around it
+          const toward = g > first ? g - 1 : g + 1;
+          const bary = (b) => this.baryToward(b, toward);
+          const target = avg(run.map(bary).filter((v) => v != null));
+          let at = 0;
+          row.forEach((b, i) => { const v = bary(b); if (v != null && v <= target) at = i + 1; });
+          for (let i = Math.max(0, at - GROUP_WINDOW); i <= Math.min(row.length, at + GROUP_WINDOW); i++) {
+            row.splice(i, 0, ...run);
+            const c = this.evalRow(g);
+            if (c < bestC) { bestC = c; bestI = i; }
+            row.splice(i, run.length);
+          }
+        }
+        row.splice(bestI, 0, ...run);
+        this.commitRow(g);
+      }
+      return this.cost;
+    };
+    // Mirrored too: a branch moved to the other side of its relatives usually wants flipping
+    const mirror = () => {
+      for (const run of runs.values()) { run.reverse(); for (const b of run) b.members.reverse(); }
+    };
+    lift();
+    let best = null, bestCost = before.cost - 1e-6;
+    for (const flip of [false, true]) {
+      if (flip) mirror();
+      for (let i = 0; i <= this.rows.get(first).length; i++) {
+        const c = place(i);
+        if (c < bestCost) { bestCost = c; best = { i, flip }; }
+        lift();
+      }
+    }
+    // (mirrored now; unmirror unless the best was)
+    if (!best) { mirror(); this.restore(before); return false; }
+    if (!best.flip) mirror();
+    place(best.i);
+    return true;
+  }
 }
 
-/** Best of a few DFS seed orders (file order, reversed, and each top-level family first), each fully refined. */
+/**
+ * Best of a few DFS seed orders (file order, reversed, and each top-level
+ * family first; each walked with in-laws' parents visited right away or
+ * last), each fully refined.
+ */
 function tidyOrder(G) {
   const { blocks } = G;
   const tops = blocks.filter((b) => b.gen === G.gens[0]);
   const seeds = [blocks, [...blocks].reverse()];
   for (let i = 1; i < Math.min(tops.length, 6); i++) seeds.push([tops[i], ...blocks.filter((b) => b !== tops[i])]);
+  // Sifting and moving branches are skipped on very large trees
+  const thorough = blocks.length <= 250;
+  const groups = thorough ? branches(G) : [];
 
   const initial = blocks.map((b) => [...b.members]);
   let best = null;
-  for (const seed of seeds) {
+  for (const seed of seeds) for (const lazy of [false, true]) {
     blocks.forEach((b, i) => { b.members = [...initial[i]]; });
-    const o = new Ordering(G, seedRows(G, seed));
+    const o = new Ordering(G, seedRows(G, seed, lazy));
     o.sweep();
     o.transpose();
-    // Sifting is skipped on very large trees
-    if (blocks.length <= 250) for (let pass = 0; pass < 2 && o.sift(); pass++);
+    if (thorough) for (let pass = 0; pass < 2 && o.sift(); pass++);
     if (!best || o.cost < best.cost) best = o.snapshot();
   }
   const o = new Ordering(G, new Map());
   o.restore(best);
+  // Moving whole branches is slower, so only the best ordering goes on to it
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false;
+    for (const [group, first] of groups) if (o.moveGroup(group, first)) moved = true;
+    if (!moved) break;
+    o.transpose();
+    o.sift();
+  }
   return o.rows;
+}
+
+/**
+ * Branches of the family that hang off the rest by a single line: cutting
+ * one block's tie to a union (as partner or child) splits the component in
+ * two. Each branch is the side away from the focus (or the smaller side, with
+ * no focus), with the generation where it attaches. Single blocks are left to
+ * sifting.
+ */
+function branches(G) {
+  const { blocks, blockOf, unions } = G;
+  const adj = new Map();
+  const link = (a, b) => {
+    for (const [x, y] of [[a, b], [b, a]]) (adj.get(x) ?? adj.set(x, new Set()).get(x)).add(y);
+  };
+  for (const u of unions) for (const id of [...u.partners, ...u.children]) link(u, blockOf.get(id));
+  const focusBlock = G.focus != null ? blockOf.get(G.focus) : null;
+  const out = [], seen = new Set();
+  for (const u of unions) for (const b of adj.get(u)) {
+    // what u still reaches without its tie to b
+    const side = new Set([u]), q = [u];
+    while (q.length) {
+      const n = q.pop();
+      for (const m of adj.get(n)) if (!side.has(m) && !(n === u && m === b)) { side.add(m); q.push(m); }
+    }
+    if (side.has(b)) continue;
+    const uSide = blocks.filter((x) => side.has(x)), bSide = blocks.filter((x) => !side.has(x));
+    const away = focusBlock ? (side.has(focusBlock) ? bSide : uSide) : (uSide.length <= bSide.length ? uSide : bSide);
+    const key = away.map((x) => blocks.indexOf(x)).join();
+    if (away.length < 2 || seen.has(key)) continue;
+    seen.add(key);
+    // the branch's end of the cut: b itself, or u's partners (its children, with none)
+    const first = away.includes(b) ? b.gen : G.gen.get(u.partners[0] ?? u.children[0]);
+    out.push([new Set(away), away.some((x) => x.gen === first) ? first : away[0].gen]);
+  }
+  return out;
 }
 
 /**
  * Rows from a walk down the tree, starting with `seed`'s top-generation blocks.
  * The parents of anyone married into a block (and, through them, that person's
  * siblings) are visited right away, so an in-law's family lands beside them
- * instead of at the end of every row.
+ * instead of at the end of every row; or, `lazy`, once the family they married
+ * into has been walked, so it isn't split by theirs.
  */
-function seedRows(G, seed) {
+function seedRows(G, seed, lazy = false) {
   const rows = new Map(G.gens.map((g) => [g, []]));
   const placed = new Set();
+  const later = [];
   const visit = (b) => {
     if (placed.has(b)) return;
     placed.add(b);
     rows.get(b.gen).push(b);
-    for (const m of b.members) for (const u of G.parentsOf(m)) {
-      for (const p of u.partners) if (G.gen.get(p) < b.gen) visit(G.blockOf.get(p));
-    }
+    const inLaws = () => {
+      for (const m of b.members) for (const u of G.parentsOf(m)) {
+        for (const p of u.partners) if (G.gen.get(p) < b.gen) visit(G.blockOf.get(p));
+      }
+    };
+    if (lazy) later.push(inLaws); else inLaws();
     for (const u of b.childUnions) for (const c of u.children) visit(G.blockOf.get(c));
   };
-  for (const g of G.gens) for (const b of seed) if (b.gen === g) visit(b);
+  for (const g of G.gens) for (const b of seed) if (b.gen === g) {
+    visit(b);
+    while (later.length) later.shift()();
+  }
   return rows;
 }
 
@@ -431,7 +657,7 @@ function keptOrder(G, anchor) {
 
   const rows = new Map(G.gens.map((g) => [g, sortBy(blocks.filter((b) => b.gen === g), (b) => b.anchorX ?? Infinity)]));
   const o = new Ordering(G, rows);
-  for (const b of blocks) if (isNew(b) && b.members.length > 1) o.attempt(() => b.members.reverse());
+  for (const b of blocks) if (isNew(b) && b.members.length > 1) o.attempt(b.gen, () => b.members.reverse());
   for (let pass = 0; pass < 3 && o.sift((b) => (isNew(b) ? 0 : CROSSING / 2)); pass++);
   return o.rows;
 }
@@ -465,7 +691,10 @@ function placeX(G, rows) {
     for (const m of b.members) for (const u of G.parentsOf(m)) {
       if (seen.has(u) || gen.get(u.partners[0]) >= b.gen) continue;
       seen.add(u);
-      const kids = u.children.filter((c) => gen.get(c) === b.gen);
+      // Siblings who married into a family closer to the focus are held in
+      // place by it; centring the group on them too would push this child
+      // past the parents, away from everyone.
+      const kids = u.children.filter((c) => gen.get(c) === b.gen && (blockOf.get(c) === b || G.pull(blockOf.get(c), c) === 1));
       const d = dropX(u);
       // Blend: keep the sibling group centred under the parents, and pull this
       // child toward the parents so siblings can't drift apart (a group can be
@@ -692,6 +921,31 @@ function lanesUsed(list) { return list.length ? Math.max(...list.map((e) => e[2]
 // Helpers
 
 function avg(a) { return a.reduce((s, v) => s + v, 0) / a.length; }
+function sum(a) { let t = 0; for (const v of a) t += v; return t; }
+/**
+ * Pairs of lines that cross, given each line as drop slot × KEY + child slot:
+ * once sorted, the inversions in child order, counted by merge sort.
+ */
+function crossings(keys) {
+  const n = keys.length;
+  if (n < 2) return 0;
+  keys.sort();
+  let a = new Int32Array(n), b = new Int32Array(n), count = 0;
+  for (let i = 0; i < n; i++) a[i] = keys[i] % KEY;
+  for (let width = 1; width < n; width *= 2) {
+    for (let lo = 0; lo < n; lo += 2 * width) {
+      const mid = Math.min(lo + width, n), hi = Math.min(lo + 2 * width, n);
+      let i = lo, j = mid, k = lo;
+      while (i < mid && j < hi) {
+        if (a[j] < a[i]) { count += mid - i; b[k++] = a[j++]; } else b[k++] = a[i++];
+      }
+      while (i < mid) b[k++] = a[i++];
+      while (j < hi) b[k++] = a[j++];
+    }
+    [a, b] = [b, a];
+  }
+  return count;
+}
 function median(a) { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; }
 /** Stable sort by a numeric key. */
 function sortBy(items, key) {

@@ -120,6 +120,8 @@ export function cloneFamily(f) {
  * warning) and a `fallback`; `ref` marks fields naming people ("one" or
  * "list"), which renaming and deleting a person keep up to date.
  */
+export const UNNAMED = ["identifier", "unknown", "blank"];
+
 export const CONFIG_FIELDS = {
   origin: { ref: "one", parse: (v) => String(v), fallback: (f) => f.people.keys().next().value ?? null },
   view: oneOf(["family", "ancestors", "descendants"], "family"),
@@ -135,6 +137,13 @@ export const CONFIG_FIELDS = {
   showYears: oneOf([true, false], true),
   showBadges: oneOf([true, false], true),
   highlightLineage: oneOf([true, false], true),
+  // Boxes of people with no name: their identifier, "Name unknown", or no text.
+  // Editors see identifiers by default, viewers "Name unknown".
+  unnamed: {
+    parse: (v) => (UNNAMED.includes(v) ? v : undefined),
+    expect: UNNAMED.join(" or "),
+    fallback: (f, { editable = true } = {}) => (editable ? "identifier" : "unknown"),
+  },
   // People whose "+N" badge is open: their hidden relatives are shown, in this order
   expand: personList(),
   skipExpansion: personList(),
@@ -188,10 +197,11 @@ export function allConfigs(f) {
 /**
  * A config with every field filled in, in the viewer's terms: `focus`,
  * `mode` ("family" | "anc" | "desc"), `degree` (Infinity = all),
- * `partnerCost`, `siblingCost`, and the skip lists.
+ * `partnerCost`, `siblingCost`, and the skip lists. `opts.editable` (default
+ * true) picks the defaults that depend on whether the viewer can edit.
  */
-export function resolveConfig(f, config) {
-  const get = (k) => config[k] ?? CONFIG_FIELDS[k].fallback(f);
+export function resolveConfig(f, config, opts = {}) {
+  const get = (k) => config[k] ?? CONFIG_FIELDS[k].fallback(f, opts);
   const origin = get("origin");
   const degrees = get("degrees");
   return {
@@ -203,6 +213,7 @@ export function resolveConfig(f, config) {
     showDates: get("showYears"),
     badges: get("showBadges"),
     lineage: get("highlightLineage"),
+    unnamed: get("unnamed"),
     expand: [...get("expand")],
     skipExpansion: [...get("skipExpansion")],
     skipVisit: [...get("skipVisit")],
@@ -210,7 +221,7 @@ export function resolveConfig(f, config) {
 }
 
 /** The view fields of a config describing what the viewer shows (the inverse of resolveConfig). */
-export function viewToConfig({ focus, mode, degree, partnerCost, siblingCost, showDates, badges, lineage }) {
+export function viewToConfig({ focus, mode, degree, partnerCost, siblingCost, showDates, badges, lineage, unnamed }) {
   const out = {
     view: { family: "family", anc: "ancestors", desc: "descendants" }[mode],
     // No focus = everyone, which "all degrees from the origin" also shows
@@ -220,6 +231,7 @@ export function viewToConfig({ focus, mode, degree, partnerCost, siblingCost, sh
     showYears: showDates,
     showBadges: badges,
     highlightLineage: lineage,
+    unnamed,
   };
   if (focus) out.origin = focus;
   return out;
@@ -420,6 +432,16 @@ export function buildIndex(f) {
 export function displayName(f, id) {
   const p = f.people.get(id);
   return (p && p.name) || id;
+}
+
+/**
+ * What a box says for a person, given a config's `unnamed` setting: their
+ * name, or if they have none their identifier, "Name unknown" or nothing.
+ */
+export function boxName(f, id, unnamed = "identifier") {
+  const p = f.people.get(id);
+  if (p && p.name) return String(p.name);
+  return { identifier: id, unknown: "Name unknown", blank: "" }[unnamed] ?? id;
 }
 
 // ---------------------------------------------------------------------------

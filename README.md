@@ -67,6 +67,8 @@ config:
   showYears: true            # years line on boxes (web only)
   showBadges: true           # +N badges for hidden relatives (web only)
   highlightLineage: true     # highlight the selected person's ancestors and descendants (web only)
+  unnamed: identifier        # boxes of people with no name: identifier, unknown ("Name unknown") or blank
+                             # (default: identifier when editing, unknown when view-only; blank for the PNG generator)
   expand: []                 # people whose hidden relatives are shown, as if their +N badge were clicked (web only)
   skipExpansion:             # shown, but not expanded any further
     - AndrewMountbattenWindsor
@@ -74,7 +76,7 @@ config:
 ```
 
 Every field is optional. The PNG generator reads only `origin`,
-`skipExpansion` and `skipVisit`, and always draws everyone reachable from the
+`skipExpansion`, `skipVisit` and `unnamed`, and always draws everyone reachable from the
 origin.
 
 #### Multiple configs

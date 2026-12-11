@@ -74,7 +74,14 @@
             <label><input type="checkbox" id="opt-dates" checked /> <span>Years on boxes</span></label>
             <label><input type="checkbox" id="opt-badges" checked /> <span>Badges for hidden relatives</span></label>
             <label><input type="checkbox" id="opt-lineage" checked /> <span>Highlight selected person’s lineage</span></label>
-            <p class="menu-hint">Each view starts with its own settings. Save changes in the Views tab.</p>
+            <label class="menu-select" title="What the box of someone with no name recorded says">
+              <span>People with no name show</span>
+              <select id="opt-unnamed">
+                <option value="identifier">their identifier</option>
+                <option value="unknown">“Name unknown”</option>
+                <option value="blank">an empty box</option>
+              </select>
+            </label>
           </fieldset>
 
           <fieldset>

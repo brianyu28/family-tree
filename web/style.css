@@ -147,10 +147,11 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .menu label { display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
 .menu label:hover { background: var(--bg); }
 .menu label input { margin: 3px 0 0; flex: none; }
-.menu-hint { margin: 4px 8px 2px; color: var(--muted); font-size: 12px; }
 .menu label small { display: block; color: var(--muted); font-size: 12px; margin-top: 1px; }
 .menu-steps { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 6px 8px; padding: 4px 8px 6px; }
 .menu-steps .seg button { min-width: 28px; padding: 1px 8px; }
+.menu label.menu-select { align-items: center; flex-wrap: wrap; cursor: default; }
+.menu label.menu-select select { font: inherit; font-size: 13px; }
 .actions { margin-left: auto; }
 
 /* Layout ----------------------------------------------------------------- */

@@ -29,6 +29,7 @@ const S = {
   mode: "family", // "family" (N degrees) | "anc" (N generations up) | "desc" (N generations down)
   lineage: true, // highlight the selected person's ancestors and descendants
   showDates: true, // years line on boxes
+  unnamed: "identifier", // boxes of people with no name: "identifier" | "unknown" | "blank" (see M.boxName)
   partnerCost: 0, // steps to a partner (0 or 1) when counting degrees
   siblingCost: 2, // steps to a sibling (1, or 2 through a parent)
   configName: null, // the config the view started from (null = the file's own default config); see M.configNames
@@ -59,12 +60,13 @@ S.idx = M.buildIndex(S.family);
 
 /** The config the view is based on, and the same with every field filled in (see M.resolveConfig). */
 const activeConfig = () => M.getConfig(S.family, S.configName);
-const resolvedConfig = () => M.resolveConfig(S.family, activeConfig());
+const resolvedConfig = () => M.resolveConfig(S.family, activeConfig(), { editable: S.editable });
 const configLabel = (n = S.configName) => n ?? "default";
 
-// People with no name recorded fall back to their identifier, which only means
-// something to editors; viewers see "Name unknown".
-const name = (id) => (S.editable || S.family?.people.get(id)?.name ? M.displayName(S.family, id) : "Name unknown");
+// People with no name recorded: their identifier if the view shows identifiers
+// on boxes, otherwise "Name unknown" (text elsewhere can't be left blank).
+const name = (id) => (S.unnamed === "identifier" || S.family?.people.get(id)?.name ? M.displayName(S.family, id) : "Name unknown");
+const UNNAMED_LABELS = { identifier: "Identifier", unknown: "“Name unknown”", blank: "Empty box" };
 
 // ---------------------------------------------------------------------------
 // Optional person fields (see web/README.md). Dates are free text that keep
@@ -359,7 +361,7 @@ function truncate(t, size, maxW, weight) {
 const labelCache = new Map();
 function label(id) {
   const p = S.family.people.get(id) || {};
-  const nm = p.name || id;
+  const nm = M.boxName(S.family, id, S.unnamed);
   const sub = p.secondaryName ? String(p.secondaryName) : "";
   const yrs = S.showDates ? lifespan(p) : "";
   const key = nm + "\u0000" + sub + "\u0000" + yrs;
@@ -703,7 +705,7 @@ function applyConfigView(name) {
   S.configName = name;
   const c = resolvedConfig();
   Object.assign(S, { focus: c.focus, selected: c.focus, mode: c.mode, degree: c.degree, partnerCost: c.partnerCost, siblingCost: c.siblingCost,
-    showDates: c.showDates, badges: c.badges, lineage: c.lineage });
+    showDates: c.showDates, badges: c.badges, lineage: c.lineage, unnamed: c.unnamed });
   labelCache.clear(); // the years line on boxes may have changed
   Object.assign(S, { hidden: new Set(), hiddenAnc: new Set(), stopAt: new Set(), path: null, ancestry: null, selRel: null, addMode: null });
   resetRevealed();
@@ -763,8 +765,11 @@ function viewConfigFields(base) {
   // Keep, in their order, people the config expands who aren't in view now
   const expand = [...had.filter((id) => S.expanded.has(id) || !S.visible.has(id)), ...[...S.expanded.keys()].filter((id) => !had.includes(id))];
   const union = (list, more) => (more.size ? [...new Set([...(list ?? []), ...more])] : list);
+  const fields = M.viewToConfig(S);
+  // Left unset, editors and viewers each get their own default
+  if (base.unnamed === undefined && S.unnamed === M.CONFIG_FIELDS.unnamed.fallback(S.family, { editable: S.editable })) fields.unnamed = null;
   return {
-    ...M.viewToConfig(S),
+    ...fields,
     expand: expand.length ? expand : null,
     skipExpansion: union(base.skipExpansion, S.stopAt),
     skipVisit: union(base.skipVisit, S.hidden),
@@ -881,7 +886,7 @@ function resetView() {
   applyConfigView(S.configName);
   if (same) {
     Object.assign(S, { focus: v.focus, mode: v.mode, degree: v.degree, selected: v.selected, partnerCost: v.partnerCost, siblingCost: v.siblingCost,
-      showDates: v.showDates, badges: v.badges, lineage: v.lineage });
+      showDates: v.showDates, badges: v.badges, lineage: v.lineage, unnamed: v.unnamed });
     labelCache.clear();
     S.hiddenAnc = new Set(v.hiddenAnc);
     S.stopAt = new Set(v.stopAt);
@@ -1414,6 +1419,7 @@ const VIEW_CHECKS = [["#opt-dates", "showDates"], ["#opt-badges", "badges"], ["#
 function syncViewControls() {
   for (const [sel, key] of STEP_SEGS) $$("button", $(sel)).forEach((b) => b.setAttribute("aria-checked", String(Number(b.dataset.cost) === S[key])));
   for (const [sel, key] of VIEW_CHECKS) $(sel).checked = S[key];
+  $("#opt-unnamed").value = S.unnamed;
 }
 for (const [sel, key] of STEP_SEGS) {
   $(sel).addEventListener("click", (e) => {
@@ -1429,6 +1435,7 @@ syncViewControls();
 $("#opt-badges").onchange = (e) => { S.badges = e.target.checked; refresh(); };
 $("#opt-lineage").onchange = (e) => { S.lineage = e.target.checked; refresh(); };
 $("#opt-dates").onchange = (e) => { S.showDates = e.target.checked; labelCache.clear(); refresh(); };
+$("#opt-unnamed").onchange = (e) => { S.unnamed = e.target.value; labelCache.clear(); refresh(); };
 $("#opt-motion").checked = motion;
 $("#opt-motion").onchange = (e) => { motion = e.target.checked; };
 $("#undo-btn").onclick = undo;
@@ -2348,13 +2355,13 @@ const CONFIG_LISTS = [
 // What each field is called in the Views tab
 const CONFIG_LABELS = {
   origin: "origin", view: "view", degrees: "degrees", partnerSteps: "partner steps", siblingSteps: "sibling steps",
-  showYears: "years on boxes", showBadges: "badges", highlightLineage: "lineage highlight",
+  showYears: "years on boxes", showBadges: "badges", highlightLineage: "lineage highlight", unnamed: "people with no name",
 };
 const VIEW_NAMES = { family: "Family", ancestors: "Ancestors", descendants: "Descendants" };
 
 /** "Family of Prince William, 2 degrees" */
 function configSummary(n) {
-  const c = M.resolveConfig(S.family, M.getConfig(S.family, n));
+  const c = M.resolveConfig(S.family, M.getConfig(S.family, n), { editable: S.editable });
   const fam = c.mode === "family";
   const view = { family: "Family", anc: "Ancestors", desc: "Descendants" }[c.mode];
   const deg = c.degree === Infinity ? (fam ? "everyone" : "all generations") : `${c.degree} ${fam ? "degree" : "generation"}${c.degree === 1 ? "" : "s"}`;
@@ -2411,6 +2418,8 @@ function renderConfigs() {
     ${row("Years on boxes", "showYears", chk("showYears"), v.showYears ? "Shown" : "Hidden")}
     ${row("Badges", "showBadges", chk("showBadges"), v.showBadges ? "Shown" : "Hidden")}
     ${row("Lineage highlight", "highlightLineage", chk("highlightLineage"), v.highlightLineage ? "On" : "Off")}
+    ${row("No name", "unnamed", `<select data-cfg-field="unnamed">${[["", "Default (identifier; “Name unknown” when view-only)"], ...M.UNNAMED.map((x) => [x, UNNAMED_LABELS[x]])]
+      .map(([val, text]) => `<option value="${val}" ${(cfg.unnamed ?? "") === val ? "selected" : ""}>${esc(text)}</option>`).join("")}</select>`, UNNAMED_LABELS[v.unnamed])}
     ${unset.length ? `<p class="small muted" style="margin:2px 0 0">Using default values for ${unset.map((k) => CONFIG_LABELS[k]).join(", ")}.</p>` : ""}
     ${CONFIG_LISTS.map(([k, title]) => `<h4>${title}</h4>${people(k)}`).join("")}
     ${ED(`<h4>Other fields</h4>${customFieldsHtml(cfg.extra, Object.keys(M.CONFIG_FIELDS), "config")}
@@ -2472,7 +2481,7 @@ configsPane.addEventListener("change", (e) => {
   if (t.matches("input[type=checkbox][data-cfg-field]")) editConfig({ [t.dataset.cfgField]: t.checked });
   else if (t.matches("select[data-cfg-field]")) {
     const k = t.dataset.cfgField;
-    editConfig({ [k]: k === "degrees" && t.value !== "all" ? Number(t.value) : t.value });
+    editConfig({ [k]: k === "degrees" && t.value !== "all" ? Number(t.value) : t.value || null });
   } else if (t.id === "cfg-name") {
     const next = t.value.trim();
     if (next === (S.configName ?? "")) return;
@@ -2543,7 +2552,7 @@ window.addEventListener("resize", () => {});
   setTab(S.tab);
   refresh({ tidy: true });
   S.initialView = { fileName: S.fileName, configName: S.configName, focus: S.focus, mode: S.mode, degree: S.degree, selected: S.selected,
-    partnerCost: S.partnerCost, siblingCost: S.siblingCost, showDates: S.showDates, badges: S.badges, lineage: S.lineage, hiddenAnc: [...S.hiddenAnc], stopAt: [...S.stopAt] };
+    partnerCost: S.partnerCost, siblingCost: S.siblingCost, showDates: S.showDates, badges: S.badges, lineage: S.lineage, unnamed: S.unnamed, hiddenAnc: [...S.hiddenAnc], stopAt: [...S.stopAt] };
   if (S.tab === "relate" && relPickA.id && relPickB.id && S.path) render({ frame: "fit" });
   if (S.editable && draft?.yaml) {
     const ago = Math.round((Date.now() - draft.savedAt) / 60000);

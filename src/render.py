@@ -44,7 +44,13 @@ def render_png(tree: Tree, layout: Layout, output_path: Path) -> None:
     for relationship in tree.relationships:
         _draw_relationship(draw, relationship, tree, layout, scale)
     for person_id in _draw_order(tree):
-        _draw_person(draw, tree.people[person_id], layout.positions[person_id], scale)
+        _draw_person(
+            draw,
+            tree.people[person_id],
+            layout.positions[person_id],
+            scale,
+            tree.config.unnamed,
+        )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     image.save(output_path)
@@ -323,6 +329,7 @@ def _draw_person(
     person: Person,
     center_top: tuple[float, float],
     scale: float,
+    unnamed: str = "blank",
 ) -> None:
     center_x, top = center_top
     left = center_x - NODE_WIDTH / 2
@@ -335,7 +342,7 @@ def _draw_person(
         width=_scaled_width(2, scale),
     )
 
-    primary = person.name or ""
+    primary = person.name or _unnamed_label(person, unnamed)
     secondary = person.secondary_name
     if not primary and not secondary:
         return
@@ -367,6 +374,15 @@ def _draw_person(
             font=font,
         )
         y += height + TEXT_LINE_GAP * scale
+
+
+def _unnamed_label(person: Person, unnamed: str) -> str:
+    """What the box of someone with no name says: see config `unnamed`."""
+    if unnamed == "identifier":
+        return person.identifier
+    if unnamed == "unknown":
+        return "Name unknown"
+    return ""
 
 
 def _fit_single_name(
