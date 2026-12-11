@@ -418,6 +418,13 @@ export function buildIndex(f) {
       }
       return out;
     },
+    /**
+     * Relationships with no recorded partners that list `id` as a child: its
+     * siblings there are linked only through these, not through a parent.
+     */
+    parentlessRels(id) {
+      return this.rels(id).filter((ri) => f.relationships[ri].partners.length === 0 && f.relationships[ri].children.includes(id));
+    },
     /** Neighbours with edge kind, used by traversal and path finding. */
     neighbors(id) {
       const out = [];
@@ -455,9 +462,16 @@ export function boxName(f, id, unnamed = "identifier") {
  * (config.skipExpansion). maxDepth = Infinity for unlimited.
  */
 export function distances(idx, focus, { maxDepth = Infinity, partnerCost = 1, siblingCost = 2, blocked = new Set(), noExpand = new Set() } = {}) {
+  // At sibling cost 2 a sibling is reached up through a parent and back down.
+  // Siblings with no recorded parent go through a hidden stand-in parent (one
+  // per parentless relationship) instead, so they still cost 2 steps; the
+  // stand-in never appears in the result.
+  const HIDDEN = "\u0001parentless:";
   const steps = siblingCost === 1
     ? (id) => [...idx.neighbors(id), ...[...idx.siblings(id).keys()].map((s) => ({ id: s, kind: "sibling" }))]
-    : (id) => idx.neighbors(id);
+    : (id) => id.startsWith(HIDDEN)
+      ? idx.family.relationships[+id.slice(HIDDEN.length)].children.map((c) => ({ id: c, kind: "child" }))
+      : [...idx.neighbors(id), ...idx.parentlessRels(id).map((ri) => ({ id: HIDDEN + ri, kind: "parent" }))];
   const dist = new Map();
   if (!idx.family.people.has(focus) || blocked.has(focus)) return dist;
   // 0-1 BFS over (person, arrivedByFreePartnerHop) states: a free partner hop
@@ -477,7 +491,7 @@ export function distances(idx, focus, { maxDepth = Infinity, partnerCost = 1, si
       const key = n.id + "\u0000" + (free ? 1 : 0);
       if (best.has(key) && best.get(key) <= nd) continue;
       best.set(key, nd);
-      if (!dist.has(n.id) || dist.get(n.id) > nd) dist.set(n.id, nd);
+      if (!n.id.startsWith(HIDDEN) && (!dist.has(n.id) || dist.get(n.id) > nd)) dist.set(n.id, nd);
       if (free) deque.unshift([n.id, nd, true]);
       else deque.push([n.id, nd, false]);
     }
@@ -513,7 +527,10 @@ export function shortestPath(idx, a, b, blocked = new Set()) {
   const q = [a];
   while (q.length) {
     const id = q.shift();
-    for (const n of idx.neighbors(id)) {
+    // Siblings with no recorded parent are linked to each other directly.
+    const parentless = idx.parentlessRels(id).flatMap((ri) => idx.family.relationships[ri].children)
+      .filter((s) => s !== id).map((s) => ({ id: s, kind: "sibling" }));
+    for (const n of [...idx.neighbors(id), ...parentless]) {
       if (prev.has(n.id) || blocked.has(n.id)) continue;
       prev.set(n.id, { from: id, kind: n.kind });
       if (n.id === b) {
