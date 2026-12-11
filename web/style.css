@@ -456,7 +456,7 @@ body:not(.side-closed) #peek { display: none; }
 
 /* View-only mode: no editing controls */
 body.readonly #open-btn, body.readonly #new-btn, body.readonly #undo-btn, body.readonly #redo-btn,
-body.readonly #export-btn, body.readonly .tabs button[data-tab="yaml"], body.readonly #dropzone,
+body.readonly #export-btn, body.readonly .tabs button[data-tab="yaml"], body.readonly #dropzone { display: none; }
 
 /* Changes that haven't been exported yet */
 #unexported {
