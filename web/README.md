@@ -140,6 +140,7 @@ viewer shows and edits these:
 | `born`, `died` | Dates; a years line on each box (toggle under **Options**) |
 | `birthPlace`, `deathPlace` | With the dates in the Details panel |
 | `burialPlace`, `burialPlot` | “Buried …” in the Details panel, with a map link for the place, e.g. `"Oak Hill Cemetery, Springfield"` and `"Lot 12, Grave 3"` |
+| `fullName` | The formal or legal name (e.g. *Charles Philip Arthur George* for *King Charles III*), under the name in the Details panel when it differs; searchable. Boxes keep showing `name` |
 | `maidenName`, `previousName` | “née …” under the name; both are searchable |
 | `gender` | Female, male or unspecified (relationship terms stay neutral) |
 | `notes` | Free text |
