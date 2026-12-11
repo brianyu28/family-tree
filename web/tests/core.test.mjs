@@ -162,7 +162,7 @@ test("YAML round trip keeps structure, order and unknown fields", () => {
 test("normalize tolerates sloppy input and reports unknown references", () => {
   const { family, warnings } = M.normalize({ people: { A: null }, relationships: [{ partners: ["A", "B"] }, null] });
   assert.ok(family.people.has("B"));
-  assert.equal(family.config.origin, "A");
+  assert.equal(M.resolveConfig(family, family.config).focus, "A");
   assert.equal(warnings.length, 1);
 });
 
@@ -346,4 +346,106 @@ test("layout: tidying gives the from-scratch layout, translated to stay in place
   for (const n of fresh.nodes) {
     assert.ok(Math.abs(t.get(n.id).x - n.x - dx) < 1e-6 && Math.abs(t.get(n.id).y - n.y - dy) < 1e-6, `${n.id} is where a fresh layout puts it`);
   }
+});
+
+test("configs: a default plus named ones, by name or YAML alias", () => {
+  const people = { A: {}, B: {}, C: {} };
+  const web = { origin: "B", degrees: 2, skipExpansion: ["C"] };
+  // `config: *web` loads as the very same object
+  const aliased = M.normalize({ people, configs: { web, all: { origin: "A" } }, config: web }).family;
+  assert.equal(aliased.defaultConfig, "web");
+  assert.equal(aliased.config, aliased.configs.get("web"));
+  assert.deepEqual(M.configNames(aliased), ["web", "all"]);
+  // ... and is written back by name
+  const plain = M.toPlain(aliased);
+  assert.equal(plain.config, "web");
+  assert.deepEqual(plain.configs, { web: { origin: "B", degrees: 2, skipExpansion: ["C"] }, all: { origin: "A" } });
+  assert.deepEqual(M.toPlain(M.normalize(structuredClone(plain)).family), plain);
+
+  // A default of its own comes first, as `null`
+  const own = M.normalize({ people, config: { origin: "C" }, configs: { web } }).family;
+  assert.equal(own.defaultConfig, null);
+  assert.deepEqual(M.configNames(own), [null, "web"]);
+  assert.equal(M.getConfig(own, null).origin, "C");
+  assert.equal(M.getConfig(own, "web").origin, "B");
+  assert.equal(M.getConfig(own, "nope").origin, "C");
+
+  // Clones keep the default and the named config as one object
+  const clone = M.cloneFamily(aliased);
+  assert.equal(clone.config, clone.configs.get("web"));
+  assert.notEqual(clone.config, aliased.config);
+});
+
+test("configs: defaults, view fields and bad values", () => {
+  const { family, warnings } = M.normalize({
+    people: { A: {}, B: {} },
+    configs: { x: { origin: "Nobody", view: "sideways", degrees: 0, partnerSteps: 1, note: "kept" }, y: null },
+    config: "missing",
+  });
+  assert.equal(warnings.length, 4);
+  const x = family.configs.get("x");
+  assert.deepEqual(x, { partnerSteps: 1, extra: { note: "kept" } });
+  assert.deepEqual(M.resolveConfig(family, x), {
+    focus: "A", mode: "family", degree: Infinity, partnerCost: 1, siblingCost: 2, showDates: true, badges: true, lineage: true, expand: [], skipExpansion: [], skipVisit: [],
+  });
+  assert.deepEqual(M.toPlain(family).configs, { x: { partnerSteps: 1, note: "kept" }, y: {} });
+  assert.equal(M.toPlain(family).config, undefined);
+
+  const r = M.resolveConfig(family, { origin: "B", view: "descendants", degrees: 2, siblingSteps: 1, showYears: false, extra: {} });
+  assert.deepEqual([r.focus, r.mode, r.degree, r.siblingCost, r.showDates, r.badges], ["B", "desc", 2, 1, false, true]);
+  assert.deepEqual(M.viewToConfig(r), {
+    view: "descendants", degrees: 2, partnerSteps: 0, siblingSteps: 1, showYears: false, showBadges: true, highlightLineage: true, origin: "B",
+  });
+  // Display options must be true or false
+  assert.equal(M.normalize({ people: { A: {} }, config: { showYears: "no" } }).warnings.length, 1);
+  assert.deepEqual(M.viewToConfig({ ...r, focus: null }).degrees, "all");
+});
+
+test("configs: renaming and deleting people updates every config", () => {
+  const f = M.normalize({
+    people: { A: {}, B: {}, C: {} },
+    relationships: [{ partners: ["A", "B"], children: ["C"] }],
+    configs: { one: { origin: "B", skipVisit: ["C"] }, two: { skipExpansion: ["B", "C"] } },
+    config: "one",
+  }).family;
+  M.renamePerson(f, "B", "Bee");
+  assert.equal(f.configs.get("one").origin, "Bee");
+  assert.deepEqual(f.configs.get("two").skipExpansion, ["Bee", "C"]);
+  M.removePerson(f, "C");
+  assert.deepEqual(f.configs.get("one").skipVisit, []);
+  assert.deepEqual(f.configs.get("two").skipExpansion, ["Bee"]);
+  M.removePerson(f, "Bee");
+  assert.equal(f.configs.get("one").origin, undefined);
+  assert.equal(f.config, f.configs.get("one"));
+});
+
+test("configs: add, rename, delete and make default", () => {
+  const f = M.normalize({ people: { A: {}, B: {} }, config: { origin: "A" } }).family;
+  assert.equal(M.addConfig(f, "b", { origin: "B", expand: ["A"] }), null);
+  assert.match(M.addConfig(f, "b"), /already/);
+  assert.match(M.addConfig(f, ""), /name/);
+  assert.equal(M.uniqueConfigName(f, "b"), "b2");
+  assert.deepEqual(M.configNames(f), [null, "b"]);
+
+  // Making "b" the default keeps the old unnamed default, as "default"
+  assert.equal(M.setDefaultConfig(f, "b"), "default");
+  assert.deepEqual(M.configNames(f), ["b", "default"]);
+  assert.equal(f.config, f.configs.get("b"));
+  assert.match(M.deleteConfig(f, "b"), /default/);
+  assert.equal(M.renameConfig(f, "b", "bee"), null);
+  assert.equal(f.defaultConfig, "bee");
+  assert.deepEqual(M.toPlain(f).config, "bee");
+  assert.deepEqual(M.toPlain(f).configs, { bee: { origin: "B", expand: ["A"] }, default: { origin: "A" } });
+  assert.equal(M.deleteConfig(f, "default"), null);
+  assert.deepEqual(M.configNames(f), ["bee"]);
+
+  // Naming an unnamed default moves it into configs, first
+  const g = M.normalize({ people: { A: {} }, config: { origin: "A" }, configs: { x: {} } }).family;
+  assert.equal(M.renameConfig(g, null, "main"), null);
+  assert.deepEqual(M.configNames(g), ["main", "x"]);
+  assert.equal(M.toPlain(g).config, "main");
+  // An unnamed default that sets nothing isn't kept
+  const h = M.normalize({ people: { A: {} }, configs: { x: {} } }).family;
+  assert.equal(M.setDefaultConfig(h, "x"), null);
+  assert.deepEqual(M.configNames(h), ["x"]);
 });

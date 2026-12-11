@@ -5,7 +5,11 @@
 
 /**
  * @typedef {{ partners: string[], children: string[], current: boolean, extra: object }} Rel
- * @typedef {{ people: Map<string, object>, relationships: Rel[], config: object, extra: object }} Family
+ * @typedef {{ [field: string]: any, extra: object }} Config  fields of CONFIG_FIELDS; undefined = not set in the file
+ * @typedef {{ people: Map<string, object>, relationships: Rel[], config: Config, configs: Map<string, Config>,
+ *             defaultConfig: string|null, extra: object }} Family
+ *   `config` is the default config. When the file's `config` names (or aliases)
+ *   one of `configs`, `defaultConfig` is that name and `config` is that same object.
  */
 
 /**
@@ -57,22 +61,29 @@ export function normalize(raw) {
     relationships.push(rel);
   });
 
-  const rc = raw.config && typeof raw.config === "object" ? raw.config : {};
-  const { origin, skipExpansion, skipVisit, ...configExtra } = rc;
-  const config = {
-    origin: origin != null ? String(origin) : null,
-    skipExpansion: (Array.isArray(skipExpansion) ? skipExpansion : []).map(String),
-    skipVisit: (Array.isArray(skipVisit) ? skipVisit : []).map(String),
-    extra: configExtra,
-  };
-  if (config.origin && !people.has(config.origin)) {
-    warnings.push(`config.origin “${config.origin}” is not a known person — ignoring it.`);
-    config.origin = null;
-  }
-  if (!config.origin) config.origin = people.keys().next().value ?? null;
+  const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+  const configs = new Map();
+  const rawConfigs = isObj(raw.configs) ? raw.configs : {};
+  if (raw.configs != null && !isObj(raw.configs)) warnings.push("`configs` should be a mapping of names to configs — ignoring it.");
+  for (const [name, rc] of Object.entries(rawConfigs)) configs.set(String(name), normalizeConfig(rc, `configs.${name}`, people, warnings));
 
-  const { people: _p, relationships: _r, config: _c, ...extra } = raw;
-  return { family: { people, relationships, config, extra }, warnings };
+  // `config` is the default: a config of its own, or the name of one in `configs`
+  // (`config: web`). A YAML alias (`config: *web`) loads as that same object.
+  let config = null;
+  let defaultConfig = null;
+  if (typeof raw.config === "string") {
+    if (configs.has(raw.config)) defaultConfig = raw.config;
+    else warnings.push(`config names “${raw.config}”, which isn't one of configs — using an empty default.`);
+  } else if (isObj(raw.config)) {
+    defaultConfig = Object.keys(rawConfigs).find((k) => rawConfigs[k] === raw.config) ?? null;
+    if (!defaultConfig) config = normalizeConfig(raw.config, "config", people, warnings);
+  } else if (raw.config != null) {
+    warnings.push("`config` should be a mapping or the name of a config — ignoring it.");
+  }
+  config ??= defaultConfig ? configs.get(defaultConfig) : normalizeConfig({}, "config", people, warnings);
+
+  const { people: _p, relationships: _r, config: _c, configs: _cs, ...extra } = raw;
+  return { family: { people, relationships, config, configs, defaultConfig, extra }, warnings };
 }
 
 export function emptyFamily() {
@@ -80,18 +91,230 @@ export function emptyFamily() {
   return {
     people,
     relationships: [],
-    config: { origin: "Me", skipExpansion: [], skipVisit: [], extra: {} },
+    config: { origin: "Me", extra: {} },
+    configs: new Map(),
+    defaultConfig: null,
     extra: {},
   };
 }
 
 export function cloneFamily(f) {
+  const configs = new Map([...f.configs].map(([k, c]) => [k, structuredClone(c)]));
   return {
     people: new Map([...f.people].map(([k, v]) => [k, structuredClone(v)])),
     relationships: f.relationships.map((r) => ({ ...r, partners: [...r.partners], children: [...r.children], extra: structuredClone(r.extra) })),
-    config: { ...structuredClone(f.config) },
+    config: f.defaultConfig ? configs.get(f.defaultConfig) : structuredClone(f.config),
+    configs,
+    defaultConfig: f.defaultConfig,
     extra: structuredClone(f.extra),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Configs: saved views of the tree (who's shown, from whom, how far)
+
+/**
+ * Every config field, in the order they're written out. A config only stores
+ * the fields its file sets; `resolveConfig` fills in the defaults. To add a
+ * field: give it a `parse` (raw YAML value → stored value, or undefined with a
+ * warning) and a `fallback`; `ref` marks fields naming people ("one" or
+ * "list"), which renaming and deleting a person keep up to date.
+ */
+export const CONFIG_FIELDS = {
+  origin: { ref: "one", parse: (v) => String(v), fallback: (f) => f.people.keys().next().value ?? null },
+  view: oneOf(["family", "ancestors", "descendants"], "family"),
+  degrees: {
+    parse: (v) => (v === "all" || (Number.isInteger(v) && v >= 1) ? v : undefined),
+    expect: "a whole number of 1 or more, or all",
+    // Big files open a few steps around the origin rather than everyone at once
+    fallback: (f) => (f.people.size > 150 ? 3 : "all"),
+  },
+  partnerSteps: oneOf([0, 1], 0),
+  siblingSteps: oneOf([1, 2], 2),
+  // How the tree is drawn
+  showYears: oneOf([true, false], true),
+  showBadges: oneOf([true, false], true),
+  highlightLineage: oneOf([true, false], true),
+  // People whose "+N" badge is open: their hidden relatives are shown, in this order
+  expand: personList(),
+  skipExpansion: personList(),
+  skipVisit: personList(),
+};
+
+function oneOf(values, fallback) {
+  return { parse: (v) => (values.includes(v) ? v : undefined), expect: values.join(" or "), fallback: () => fallback };
+}
+function personList() {
+  return { ref: "list", parse: (v) => (Array.isArray(v) ? v.map(String) : undefined), expect: "a list of identifiers", fallback: () => [] };
+}
+
+function normalizeConfig(rc, label, people, warnings) {
+  if (rc == null) rc = {};
+  if (typeof rc !== "object" || Array.isArray(rc)) {
+    warnings.push(`${label} should be a mapping — ignoring it.`);
+    rc = {};
+  }
+  const config = { extra: {} };
+  for (const [k, v] of Object.entries(rc)) {
+    const field = CONFIG_FIELDS[k];
+    if (!field) { config.extra[k] = v; continue; }
+    if (v == null) continue;
+    const parsed = field.parse(v);
+    if (parsed === undefined) warnings.push(`${label}.${k} should be ${field.expect} — ignoring ${JSON.stringify(v)}.`);
+    else config[k] = parsed;
+  }
+  if (config.origin != null && !people.has(config.origin)) {
+    warnings.push(`${label}.origin “${config.origin}” is not a known person — ignoring it.`);
+    delete config.origin;
+  }
+  return config;
+}
+
+/** The config called `name` (null or an unknown name = the default config). */
+export function getConfig(f, name) {
+  return (name != null && f.configs.get(name)) || f.config;
+}
+
+/** Names of the configs to choose between: null stands for a default that isn't one of `configs`. */
+export function configNames(f) {
+  return [...(f.defaultConfig ? [] : [null]), ...f.configs.keys()];
+}
+
+/** Every config object once (the default may also be one of `configs`). */
+export function allConfigs(f) {
+  return [...new Set([f.config, ...f.configs.values()])];
+}
+
+/**
+ * A config with every field filled in, in the viewer's terms: `focus`,
+ * `mode` ("family" | "anc" | "desc"), `degree` (Infinity = all),
+ * `partnerCost`, `siblingCost`, and the skip lists.
+ */
+export function resolveConfig(f, config) {
+  const get = (k) => config[k] ?? CONFIG_FIELDS[k].fallback(f);
+  const origin = get("origin");
+  const degrees = get("degrees");
+  return {
+    focus: origin != null && f.people.has(origin) ? origin : CONFIG_FIELDS.origin.fallback(f),
+    mode: { family: "family", ancestors: "anc", descendants: "desc" }[get("view")],
+    degree: degrees === "all" ? Infinity : degrees,
+    partnerCost: get("partnerSteps"),
+    siblingCost: get("siblingSteps"),
+    showDates: get("showYears"),
+    badges: get("showBadges"),
+    lineage: get("highlightLineage"),
+    expand: [...get("expand")],
+    skipExpansion: [...get("skipExpansion")],
+    skipVisit: [...get("skipVisit")],
+  };
+}
+
+/** The view fields of a config describing what the viewer shows (the inverse of resolveConfig). */
+export function viewToConfig({ focus, mode, degree, partnerCost, siblingCost, showDates, badges, lineage }) {
+  const out = {
+    view: { family: "family", anc: "ancestors", desc: "descendants" }[mode],
+    // No focus = everyone, which "all degrees from the origin" also shows
+    degrees: focus && degree !== Infinity ? degree : "all",
+    partnerSteps: partnerCost,
+    siblingSteps: siblingCost,
+    showYears: showDates,
+    showBadges: badges,
+    highlightLineage: lineage,
+  };
+  if (focus) out.origin = focus;
+  return out;
+}
+
+// Adding, renaming and removing configs. Each returns an error message or null.
+
+/** Why `name` can't be used for a new or renamed config, or null. */
+export function configNameError(f, name, current = undefined) {
+  if (!name) return "Give the view a name.";
+  if (name !== name.trim()) return "Names can't start or end with a space.";
+  if (name !== current && f.configs.has(name)) return `“${name}” is already a view.`;
+  return null;
+}
+
+/** `base`, or `base2`, `base3`… if that's taken. */
+export function uniqueConfigName(f, base) {
+  let name = base;
+  for (let i = 2; f.configs.has(name); i++) name = base + i;
+  return name;
+}
+
+/** Add a named config with these fields (see CONFIG_FIELDS), after the others. */
+export function addConfig(f, name, fields = {}) {
+  const err = configNameError(f, name);
+  if (err) return err;
+  const config = { extra: {} };
+  setConfigFields(config, fields);
+  f.configs.set(name, config);
+  return null;
+}
+
+/**
+ * Rename a config, keeping its place. Naming the default config when it has
+ * no name of its own (oldName null) moves it into `configs`, first, still the default.
+ */
+export function renameConfig(f, oldName, newName) {
+  if (oldName === newName) return null;
+  const err = configNameError(f, newName);
+  if (err) return err;
+  if (oldName == null) {
+    if (f.defaultConfig) return "The default view already has a name.";
+    f.configs = new Map([[newName, f.config], ...f.configs]);
+    f.defaultConfig = newName;
+    return null;
+  }
+  if (!f.configs.has(oldName)) return `There's no view called “${oldName}”.`;
+  f.configs = new Map([...f.configs].map(([k, c]) => [k === oldName ? newName : k, c]));
+  if (f.defaultConfig === oldName) f.defaultConfig = newName;
+  return null;
+}
+
+/** Remove a named config. The default can't be removed: make another the default first. */
+export function deleteConfig(f, name) {
+  if (name == null || name === f.defaultConfig) return "The default view can't be deleted. Make another view the default first.";
+  if (!f.configs.delete(name)) return `There's no view called “${name}”.`;
+  return null;
+}
+
+/**
+ * Make the config `name` the default. A default with no name of its own is
+ * kept, as a config named "default" (or default2…), unless it sets nothing.
+ * Returns the name it was kept under, if it was.
+ */
+export function setDefaultConfig(f, name) {
+  if (!f.configs.has(name) || f.defaultConfig === name) return null;
+  let kept = null;
+  if (!f.defaultConfig && Object.keys(configToPlain(f.config)).length) {
+    kept = uniqueConfigName(f, "default");
+    f.configs.set(kept, f.config);
+  }
+  f.defaultConfig = name;
+  f.config = f.configs.get(name);
+  return kept;
+}
+
+/** Set config fields; null removes one. */
+export function setConfigFields(config, fields) {
+  for (const [k, v] of Object.entries(fields)) {
+    if (v == null) delete config[k];
+    else config[k] = v;
+  }
+}
+
+/** Add `id` to (or, with on = false, remove it from) one of a config's person lists. */
+export function toggleConfigList(config, key, id, on) {
+  const list = (config[key] ?? []).filter((x) => x !== id);
+  if (on) list.push(id);
+  config[key] = list;
+}
+
+function configToPlain(c) {
+  const o = {};
+  for (const k of Object.keys(CONFIG_FIELDS)) if (c[k] !== undefined) o[k] = Array.isArray(c[k]) ? [...c[k]] : c[k];
+  return Object.assign(o, structuredClone(c.extra));
 }
 
 /** Plain object in the exact key order the Python tool's example uses. */
@@ -111,24 +334,29 @@ export function toPlain(f) {
     for (const [k, v] of Object.entries(r.extra)) if (!RELATIONSHIP_FIELDS.includes(k) && v !== undefined) o[k] = v;
     return o;
   });
-  const config = {};
-  if (f.config.origin) config.origin = f.config.origin;
-  config.skipExpansion = [...f.config.skipExpansion];
-  config.skipVisit = [...f.config.skipVisit];
-  Object.assign(config, f.config.extra);
-  return { people, relationships, config, ...f.extra };
+  const out = { people, relationships };
+  // A default that is one of `configs` is written by name (`config: web`)
+  if (f.defaultConfig) out.config = f.defaultConfig;
+  else {
+    const config = configToPlain(f.config);
+    if (Object.keys(config).length) out.config = config;
+  }
+  if (f.configs.size) out.configs = Object.fromEntries([...f.configs].map(([k, c]) => [k, configToPlain(c)]));
+  return { ...out, ...f.extra };
 }
 
 /**
  * Serialise to YAML text. `dump` is js-yaml's dump. Blank lines are added
- * between relationship entries to match the hand-written house style.
+ * between relationship entries and between named configs to match the
+ * hand-written house style.
  */
 export function toYaml(f, dump) {
   const text = dump(toPlain(f), { lineWidth: -1, noRefs: true, quotingType: '"' });
   return text
-    .replace(/\n(relationships:|config:)/g, "\n\n$1")
+    .replace(/\n(relationships:|config:|configs:)/g, "\n\n$1")
     .replace(/\n {2}- partners:/g, "\n\n  - partners:")
-    .replace(/relationships:\n\n/, "relationships:\n");
+    .replace(/relationships:\n\n/, "relationships:\n")
+    .replace(/(\nconfigs:\n)([\s\S]*?)(?=\n\S|$)/, (_, head, body) => head + body.replace(/\n(?= {2}\S)/g, "\n\n"));
 }
 
 // ---------------------------------------------------------------------------
@@ -328,10 +556,22 @@ export function renamePerson(f, oldId, newId) {
     r.partners = sub(r.partners);
     r.children = sub(r.children);
   }
-  if (f.config.origin === oldId) f.config.origin = newId;
-  f.config.skipExpansion = sub(f.config.skipExpansion);
-  f.config.skipVisit = sub(f.config.skipVisit);
+  updateConfigRefs(f, (x) => (x === oldId ? newId : x));
   return null;
+}
+
+/** Map every person a config field names through `fn` (null = drop them). */
+function updateConfigRefs(f, fn) {
+  for (const c of allConfigs(f)) {
+    for (const [k, field] of Object.entries(CONFIG_FIELDS)) {
+      if (c[k] === undefined) continue;
+      if (field.ref === "list") c[k] = c[k].map(fn).filter((x) => x != null);
+      else if (field.ref === "one") {
+        c[k] = fn(c[k]);
+        if (c[k] == null) delete c[k];
+      }
+    }
+  }
 }
 
 export function removePerson(f, id) {
@@ -341,9 +581,7 @@ export function removePerson(f, id) {
     r.children = r.children.filter((x) => x !== id);
   }
   pruneRelationships(f);
-  f.config.skipExpansion = f.config.skipExpansion.filter((x) => x !== id);
-  f.config.skipVisit = f.config.skipVisit.filter((x) => x !== id);
-  if (f.config.origin === id) f.config.origin = f.people.keys().next().value ?? null;
+  updateConfigRefs(f, (x) => (x === id ? null : x));
 }
 
 /** Drop relationships that no longer connect anything. */

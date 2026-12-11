@@ -53,17 +53,52 @@ whether the relationship is current.
 
 ### Config
 
-Config allows specifying an `origin` from which the family tree is built.
-Use `skipExpansion` for nodes that should appear in the tree but should not be
-expanded further. Use `skipVisit` for nodes that should be omitted from the tree
-entirely.
+A config is a saved view of the tree: who it's built around, who it shows
+and how. The web viewer opens with it (and calls configs *views*), and the
+PNG generator draws it.
 
 ```yaml
 config:
-  origin: ElizabethII
-  skipExpansion:
+  origin: ElizabethII        # the person the tree is built around (default: the first person)
+  view: family               # family, ancestors or descendants (web only)
+  degrees: all               # steps (or generations) from the origin: a number or all (web only)
+  partnerSteps: 0            # a partner counts as 0 or 1 steps away (web only)
+  siblingSteps: 2            # a sibling counts as 1 or 2 (through a parent) steps away (web only)
+  showYears: true            # years line on boxes (web only)
+  showBadges: true           # +N badges for hidden relatives (web only)
+  highlightLineage: true     # highlight the selected person's ancestors and descendants (web only)
+  expand: []                 # people whose hidden relatives are shown, as if their +N badge were clicked (web only)
+  skipExpansion:             # shown, but not expanded any further
     - AndrewMountbattenWindsor
-  skipVisit: []
+  skipVisit: []              # left out entirely
+```
+
+Every field is optional. The PNG generator reads only `origin`,
+`skipExpansion` and `skipVisit`, and always draws everyone reachable from the
+origin.
+
+#### Multiple configs
+
+List other views under `configs`, by name. `config` is the default, and can be
+a config of its own or the name of one of `configs`:
+
+```yaml
+configs:
+  queen:
+    origin: ElizabethII
+  grandchildren:
+    origin: CharlesIII
+    view: descendants
+    degrees: 2
+
+config: queen
+```
+
+(A YAML alias such as `config: *queen` also works.) In the web viewer, switch
+between and edit configs in the Views tab. For the PNG, pick one with `--config`:
+
+```sh
+uv run main.py examples/example.yaml --config grandchildren
 ```
 
 Update `FONT_CANDIDATES` in `constants.py` to specify the fonts to use for
