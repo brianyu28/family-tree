@@ -1327,7 +1327,7 @@ $("#side-btn").onclick = () => {
   else { document.body.classList.add("side-closed"); syncUrl(); renderPeek(); }
 };
 $("#peek").onclick = openSide;
-$("#reset-btn").onclick = resetView;
+$("#reset-btn").onclick = () => { closeMenu(); resetView(); };
 $("#unexported-btn").onclick = () => exportYaml();
 $("#open-btn").onclick = () => $("#file-input").click();
 $("#file-input").onchange = async (e) => {
@@ -1455,7 +1455,7 @@ function renderPartnership(pane) {
       ${r.extra.married || r.extra.marriagePlace ? `<div class="life">Married ${esc([fmtDate(r.extra.married), r.extra.marriagePlace].filter(Boolean).join(", "))}</div>` : ""}
     </div>
     <div class="btn-row">
-      <button data-act="center" title="Centre the view on this family">Centre</button>
+      <button data-act="center" title="Center the view on this family">Center</button>
       ${r.partners.map((p) => `<button data-act="focus" data-who="${esc(p)}" title="Focus on ${esc(name(p))}">Focus ${esc(name(p))}</button>`).join("")}
     </div>
     <h3>Partners</h3>
@@ -1671,7 +1671,7 @@ function renderPerson() {
     </div>
     <div class="btn-row">
       ${id !== S.focus ? `<button data-act="focus" title="Make this person the focus (f / double-click)">Focus</button>` : `<button disabled>Focused</button>`}
-      <button data-act="center" title="Centre the view (c)">Centre</button>
+      <button data-act="center" title="Center the view (c)">Center</button>
       <button data-act="hide" title="Hide from the tree (see Outline)">Hide</button>
       ${idx.parents(id).length ? `<button data-act="hideanc" title="Tuck away ${esc(name(id))}’s parents and everyone above (view only)">${S.hiddenAnc.has(id) ? "Show ancestors" : "Hide ancestors"}</button>` : ""}
       <button data-act="stop" title="Don’t show relatives beyond ${esc(name(id))}, seen from the focus (view only)">${S.stopAt.has(id) ? "Expand here" : "Collapse here"}</button>
@@ -1741,7 +1741,7 @@ function overviewHtml() {
     <ul class="keys">
       <li><kbd>/</kbd> find a person</li>
       <li><kbd>1</kbd>–<kbd>6</kbd>, <kbd>a</kbd> degrees shown</li>
-      <li><kbd>f</kbd> focus selected · <kbd>c</kbd> centre · <kbd>0</kbd> fit</li>
+      <li><kbd>f</kbd> focus selected · <kbd>c</kbd> center · <kbd>0</kbd> fit</li>
       <li><kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd> undo / redo</li>
       <li>Drop a <code>.yaml</code> file anywhere to open it</li>
     </ul>`;
