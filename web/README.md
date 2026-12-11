@@ -60,7 +60,8 @@ starting view with the URL parameters under [Links](#links), e.g.
   ancestors and down through all their descendants. Turn this off under
   **Options**.
 - **Hidden relatives**: a **+N** badge on a box counts relatives who aren't
-  shown. Click it to reveal them without changing focus; the badge turns
+  shown (parents, children and partners, plus siblings when a sibling is 1
+  step away). Click it to reveal them without changing focus; the badge turns
   into **−**, which hides them again (and anyone revealed from them).
 - **Stable layout**: revealing or hiding people (badges, degrees, *Hide
   ancestors*, the Outline) and editing keep everyone else in the same

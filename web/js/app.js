@@ -37,6 +37,7 @@ const S = {
   hiddenAnc: new Set(), // view-only: people whose ancestors are tucked away ("Hide ancestors")
   stopAt: new Set(), // view-only: people the view doesn't expand beyond ("Collapse here")
   extra: new Set(), // people revealed beyond the degree limit (badge clicks, paths, new people)
+  blocked: new Set(), // derived: people the view can't show (hidden, tucked-away ancestors, skipVisit)
   expanded: new Map(), // person -> Set of people their badge revealed, so it can be collapsed again
   path: null, // [{id, kind}] highlighted relationship path
   ancestry: null, // { a, b, ids:Set } lines from two people up to their common ancestors
@@ -201,6 +202,7 @@ function badFieldName(k, obj, builtin) {
 function computeVisible() {
   const f = S.family;
   const blocked = new Set([...S.hidden, ...ancestorsTuckedAway(), ...(S.respectSkipExp ? f.config.skipVisit : [])]);
+  S.blocked = blocked;
   const anchor = S.focus && f.people.has(S.focus) ? S.focus : defaultFocus();
   const noExpand = new Set([...S.stopAt, ...(S.respectSkipExp ? f.config.skipExpansion : [])]);
   let vis;
@@ -297,25 +299,27 @@ function lineageOf(id) {
   return { anc: walk((x) => S.idx.parents(x)), desc: walk((x) => S.idx.children(x)) };
 }
 
-/** Which badge a box shows: open (−), anc (↑N), stop (dashed +N), png (dashed +N), more (+N) or none. */
+/**
+ * Which badge a box shows: open (−), anc (↑N), stop (dashed +N), png (dashed +N), more (+N) or none.
+ * An expanded person goes back to +N if relatives became hidden since (e.g. siblings
+ * now count as 1 step, or the degree dropped); clicking it adds them to the same expansion.
+ */
 function badgeKind(id, n) {
   if (!S.badges) return null;
-  if (S.expanded.has(id)) return "open";
+  if (S.expanded.has(id) && !n) return "open";
   if (S.hiddenAnc.has(id) && n) return "anc";
   if (S.stopAt.has(id) && n) return "stop";
   if (S.respectSkipExp && S.family.config.skipExpansion.includes(id) && n) return "png";
   return n ? "more" : null;
 }
 
+/** Who this person's "+N" badge would reveal (siblings too when they count as 1 step). */
+function revealable(id) {
+  return M.revealable(S.idx, id, { siblings: S.siblingCost === 1, shown: S.visible, hidden: S.hidden, blocked: S.blocked });
+}
+
 function hiddenRelatives(id) {
-  let n = 0;
-  const seen = new Set();
-  for (const nb of S.idx.neighbors(id)) {
-    if (seen.has(nb.id)) continue;
-    seen.add(nb.id);
-    if (!S.visible.has(nb.id) && !S.hidden.has(nb.id)) n++;
-  }
-  return n;
+  return revealable(id).size;
 }
 
 // ---------------------------------------------------------------------------
@@ -718,14 +722,13 @@ function resetRevealed() {
   S.expanded.clear();
 }
 
-/** Badge "+N": reveal this person's hidden parents, partners and children. */
+/** Badge "+N": reveal this person's hidden parents, partners and children (and siblings, if 1 step). */
 function expand(id) {
   S.anchor = id;
   const revealed = new Set(S.expanded.get(id));
-  for (const nb of S.idx.neighbors(id)) {
-    if (S.hidden.has(nb.id) || S.visible.has(nb.id)) continue;
-    S.extra.add(nb.id);
-    revealed.add(nb.id);
+  for (const r of revealable(id)) {
+    S.extra.add(r);
+    revealed.add(r);
   }
   S.extra.add(id);
   S.expanded.set(id, revealed);
