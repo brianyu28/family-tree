@@ -29,6 +29,8 @@ class Config:
     origin: str
     skip_expansion: frozenset[str] = frozenset()
     skip_visit: frozenset[str] = frozenset()
+    # Boxes of people with no name: "identifier", "unknown" or "blank"
+    unnamed: str = "blank"
 
 
 @dataclass(frozen=True)

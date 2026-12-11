@@ -9,6 +9,8 @@ import yaml
 
 from .model import Config, Family, Person, Relationship
 
+UNNAMED = ("identifier", "unknown", "blank")
+
 
 def load_family_file(path: Path, config_name: str | None = None) -> Family:
     """Load a family YAML file into typed model objects.
@@ -74,7 +76,7 @@ def _parse_relationships(raw_relationships: list[dict[str, Any]]) -> list[Relati
 def _parse_config(raw_config: dict[str, Any], people: dict[str, Person]) -> Config:
     """Parse optional config, defaulting origin to the first person.
 
-    Only origin, skipExpansion and skipVisit apply to the PNG. The view
+    Only origin, skipExpansion, skipVisit and unnamed apply to the PNG. The view
     fields the web viewer also reads (view, degrees, partnerSteps,
     siblingSteps) are ignored: the PNG always shows everyone reachable.
     """
@@ -92,8 +94,15 @@ def _parse_config(raw_config: dict[str, Any], people: dict[str, Person]) -> Conf
     if origin in skip_visit:
         raise ValueError("config.origin cannot also be listed in config.skipVisit")
 
+    unnamed = raw_config.get("unnamed") or "blank"
+    if unnamed not in UNNAMED:
+        raise ValueError(
+            f"config.unnamed should be {', '.join(UNNAMED)}, not {unnamed!r}"
+        )
+
     return Config(
         origin=origin,
         skip_expansion=frozenset(raw_config.get("skipExpansion") or ()),
         skip_visit=skip_visit,
+        unnamed=unnamed,
     )

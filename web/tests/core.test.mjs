@@ -237,6 +237,40 @@ test("layout: in-laws' parents and siblings stay next to them", () => {
   }
 });
 
+test("layout: each side of the family stays together, with no crossing lines", () => {
+  // Shaped like a real view that used to come out tangled: Me's mother's
+  // cousins, father's side (an aunt married into another family) and partner's
+  // family all fit without a crossing, but only if whole branches move at once.
+  const rels = [
+    [["GGP1", "GGP2"], ["MomDad", "GreatUncle1", "GreatUncle2", "GreatAunt"]],
+    [["MomDad", "MomMom"], ["Mom", "Uncle"]],
+    [["GreatUncle1", "GU1P"], ["Cousin1", "Cousin2"]],
+    [["Cousin1", "C1P"], ["Cousin1Kid1", "Cousin1Kid2"]],
+    [["GreatUncle2", "GU2P"], ["Cousin3", "Cousin4", "Cousin5"]],
+    [["Cousin4", "C4P"], ["Cousin4Kid1", "Cousin4Kid2"]],
+    [["DadMomDad", "DadMomMom"], ["DadMom"]],
+    [["DadDad", "DadMom"], ["Aunt1", "Aunt2", "Dad"]],
+    [["Aunt1", "A1P"], ["Cousin6", "Cousin7"]],
+    [["InLawDad", "InLawMom"], ["InLaw1", "InLaw2", "InLaw3", "A2P"]],
+    [["A2P", "Aunt2"], ["Cousin8", "Cousin9", "Cousin10"]],
+    [["Dad", "Mom"], ["Me", "Brother"]],
+    [["PartnerDad", "PartnerMom"], ["PartnerBrother", "Partner"]],
+    [["Partner", "Me"], []],
+  ];
+  const people = Object.fromEntries(rels.flatMap(([p, c]) => [...p, ...c]).map((id) => [id, {}]));
+  const f = M.normalize({ people, relationships: rels.map(([partners, children]) => ({ partners, children })) }).family;
+  const L = computeLayout(f, new Set(f.people.keys()), "Me");
+  const pos = new Map(L.nodes.map((n) => [n.id, n]));
+  const lines = f.relationships.flatMap((r) => r.children.map((c) => ({
+    top: r.partners.reduce((t, p) => t + pos.get(p).x, 0) / r.partners.length, row: pos.get(c).y, bottom: pos.get(c).x, who: `${r.partners.join("+")}→${c}`,
+  })));
+  for (const a of lines) for (const b of lines) {
+    assert.ok(!(a.row === b.row && a.top < b.top && a.bottom > b.bottom), `${a.who} crosses ${b.who}`);
+  }
+  // The partner's brother stands beside them, not off past everyone else
+  assert.ok(Math.abs(pos.get("PartnerBrother").x - pos.get("Partner").x) <= 2 * (DIM.W + DIM.GAP));
+});
+
 test("layout: partners with children sit beside the person; childless partners go outside", () => {
   // Three partners: two with children, one without. A child line must never
   // drop from beside the childless partner.
@@ -386,15 +420,19 @@ test("configs: defaults, view fields and bad values", () => {
   const x = family.configs.get("x");
   assert.deepEqual(x, { partnerSteps: 1, extra: { note: "kept" } });
   assert.deepEqual(M.resolveConfig(family, x), {
-    focus: "A", mode: "family", degree: Infinity, partnerCost: 1, siblingCost: 2, showDates: true, badges: true, lineage: true, expand: [], skipExpansion: [], skipVisit: [],
+    focus: "A", mode: "family", degree: Infinity, partnerCost: 1, siblingCost: 2, showDates: true, badges: true, lineage: true, unnamed: "identifier", expand: [], skipExpansion: [], skipVisit: [],
   });
+  // People with no name default to their identifier when editing, "Name unknown" when view-only
+  assert.equal(M.resolveConfig(family, x, { editable: false }).unnamed, "unknown");
+  assert.equal(M.resolveConfig(family, { ...x, unnamed: "blank" }, { editable: false }).unnamed, "blank");
+  assert.equal(M.normalize({ people: { A: {} }, config: { unnamed: "nobody" } }).warnings.length, 1);
   assert.deepEqual(M.toPlain(family).configs, { x: { partnerSteps: 1, note: "kept" }, y: {} });
   assert.equal(M.toPlain(family).config, undefined);
 
   const r = M.resolveConfig(family, { origin: "B", view: "descendants", degrees: 2, siblingSteps: 1, showYears: false, extra: {} });
   assert.deepEqual([r.focus, r.mode, r.degree, r.siblingCost, r.showDates, r.badges], ["B", "desc", 2, 1, false, true]);
   assert.deepEqual(M.viewToConfig(r), {
-    view: "descendants", degrees: 2, partnerSteps: 0, siblingSteps: 1, showYears: false, showBadges: true, highlightLineage: true, origin: "B",
+    view: "descendants", degrees: 2, partnerSteps: 0, siblingSteps: 1, showYears: false, showBadges: true, highlightLineage: true, unnamed: "identifier", origin: "B",
   });
   // Display options must be true or false
   assert.equal(M.normalize({ people: { A: {} }, config: { showYears: "no" } }).warnings.length, 1);
@@ -448,4 +486,12 @@ test("configs: add, rename, delete and make default", () => {
   const h = M.normalize({ people: { A: {} }, configs: { x: {} } }).family;
   assert.equal(M.setDefaultConfig(h, "x"), null);
   assert.deepEqual(M.configNames(h), ["x"]);
+});
+
+test("boxName: a name, or for people without one what the view says", () => {
+  const f = M.normalize({ people: { A: { name: "Ann" }, B: {} } }).family;
+  assert.equal(M.boxName(f, "A", "blank"), "Ann");
+  assert.equal(M.boxName(f, "B", "identifier"), "B");
+  assert.equal(M.boxName(f, "B", "unknown"), "Name unknown");
+  assert.equal(M.boxName(f, "B", "blank"), "");
 });
