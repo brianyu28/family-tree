@@ -34,17 +34,19 @@
       <span class="label" id="deg-unit">degrees from</span>
       <span class="focus-wrap">
         <button id="focus-chip" class="chip focus-chip" title="Focus person — double-click any box to change"></button>
-        <button id="focus-clear" class="focus-clear" title="Clear focus and show everyone" aria-label="Clear focus">×</button>
+        <button id="focus-clear" class="focus-clear" title="Clear focus and show everyone" aria-label="Clear focus"><svg class="icon" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button>
       </span>
-      <button id="reset-btn" title="Reset: back to the view this page opened with (clears the selection, highlights, search and shown/hidden relatives)" aria-label="Reset view"><span aria-hidden="true">↺</span><span class="reset-label"> Reset</span></button>
     </div>
 
     <div class="group actions">
-      <button id="undo-btn" title="Undo (⌘Z)" aria-label="Undo">↶</button>
-      <button id="redo-btn" title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
+      <button id="undo-btn" title="Undo (⌘Z)" aria-label="Undo"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6.5h6.5a3.5 3.5 0 0 1 0 7H6"/><path d="M6 3.5l-3 3 3 3"/></svg></button>
+      <button id="redo-btn" title="Redo (⇧⌘Z)" aria-label="Redo"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6.5H6.5a3.5 3.5 0 0 0 0 7H10"/><path d="M10 3.5l3 3-3 3"/></svg></button>
       <details class="menu" id="menu">
-        <summary title="Tidy layout, export, and view settings">Options <span class="caret-down" aria-hidden="true">▾</span></summary>
+        <summary title="Tidy layout, export, and view settings">Options <svg class="icon caret-down" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg></summary>
         <div class="menu-pop">
+          <button class="menu-item" id="reset-btn" title="Back to the view this page opened with (clears the selection, highlights, search and shown/hidden relatives)">
+            <span>Reset view</span>
+          </button>
           <button class="menu-item" id="tidy-btn" title="Revealing or hiding people keeps everyone else in place; this lays the tree out afresh">
             <span>Tidy layout</span><span class="menu-note" id="tidy-note"><kbd>t</kbd></span>
           </button>
@@ -81,7 +83,7 @@
           </fieldset>
         </div>
       </details>
-      <button id="side-btn" title="Toggle side panel" aria-label="Toggle side panel">☰</button>
+      <button id="side-btn" title="Toggle side panel" aria-label="Toggle side panel"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg></button>
     </div>
   </header>
 
