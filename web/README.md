@@ -49,7 +49,8 @@ starting view with the URL parameters under [Links](#links), e.g.
 - **Ancestors and descendants**: switch the **Family** menu to **Ancestors**
   (an ancestor or pedigree chart) or **Descendants** (a descendant chart,
   with partners) to show only those lines, 1–6 generations or all of them.
-- **Reset**: **↺ Reset** goes back to the view the page opened with: the
+- **Reset**: **↺ Reset** goes back to the view the page opened with (or, after
+  switching views, that view as saved): the
   same focus and depth, nobody extra selected, no highlighted path or lineage,
   hidden or revealed relatives back as they were, and the search box cleared.
   (On a computer, <kbd>Esc</kbd> clears just the selection and highlights.)
@@ -89,9 +90,20 @@ starting view with the URL parameters under [Links](#links), e.g.
   **Collapse here** stops the view expanding beyond that person (a dashed
   **+N** badge; click to expand). The Outline lists both with one-click
   undo, and they're kept in the URL.
-- `config.skipExpansion` and `config.skipVisit` are **PNG settings**: they're
-  edited under *PNG output* in the Details panel and saved in the file, but
-  don’t change the web view unless **Options → Apply saved exclusions** is on.
+- **Views** are the file's saved views of the tree, its `config` and
+  `configs` (see [Configuration](../README.md#config)). The file opens with
+  its `config`; the **Views** tab lists the others to switch between (viewers
+  too, in view-only mode). A view sets the focus person,
+  Family/Ancestors/Descendants and how many degrees, how many steps partners
+  and siblings count as, whether boxes show years, badges and the lineage
+  highlight, whose hidden relatives are shown (`expand`), and who's left out
+  (`skipVisit`; focusing on someone always shows them) or not expanded beyond
+  (`skipExpansion`, a dashed **+N** badge). The toolbar, **Options → This
+  view** and badges change what's shown without changing the file; once it
+  differs, the tab offers **Save to view** (which also leaves out anyone
+  hidden or collapsed) and **Revert**. When editing, the tab also edits every
+  setting of a view, adds one from what's shown, renames, deletes, and picks
+  the default. **Animate changes** is a setting of the device, not a view.
 
 ## Relationships
 
@@ -163,7 +175,7 @@ ignores the field.
 The **Outline** tab shows the family as a nested checkbox list: each person,
 then their partnerships, then their children. Unchecking someone hides them
 and everyone listed under them; <kbd>⌥</kbd>-click toggles one person. The
-hidden set can be written back to the file as `config.skipVisit`.
+hidden set can be saved to the current view (**Save hidden to view**).
 
 ## Editing
 
@@ -174,13 +186,15 @@ updates every reference), and to:
   already in the file;
 - mark a partnership as current or former (former partnerships are drawn
   dashed), unlink a child, or delete a relationship;
-- set `skipExpansion`, `skipVisit` or `origin` for that person;
+- leave them, or their relatives beyond them, out of the current view, or
+  start the view from them (**Set as origin**);
 - delete them.
 
 Every change can be undone (<kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd>). Edits are also
 saved in the browser, so a reload offers to restore them. But they stay on
 that device until exported. While there are changes that differ from what was
-loaded or last exported, a bar says so (with an **Export** button), and closing
+loaded or last exported, a bar says so (with an **Export** button, and
+**✕** to dismiss it until another file is opened), and closing
 or reloading the tab asks for confirmation. This compares the tree itself, so
 undoing back to the original clears it. Mobile browsers mostly skip the close
 prompt; the bar still shows.
@@ -217,11 +231,13 @@ selection or lineage highlighting, or the badges for showing and hiding relative
 The address bar tracks the current view, so you can copy it to share or
 bookmark a view, e.g.
 `/web/?file=royal-extended.yaml&focus=William&deg=2&sel=Harry`. Parameters:
-`file` (a file in `examples/`), `focus` (empty when cleared), `mode`
+`file` (a file in `examples/`), `config` (one of the file's `configs`;
+left out for the default view), `focus` (empty when cleared), `mode`
 (`anc` or `desc`), `deg` (`1`–`6` or `all`), `sel` (empty for nobody
 selected; otherwise the focus person is selected), `rel` (a selected
 partnership, by its position in `relationships`), `tab` (`relate`,
-`outline`, `yaml`), `edit` (`1`/`0`, see Editing), `a`/`b` for the Relationship tab, and `panel=closed`
+`outline`, `views`, `yaml`), `partner` / `sibling` (steps, when they differ from the
+view), `edit` (`1`/`0`, see Editing), `a`/`b` for the Relationship tab, and `panel=closed`
 to start with the side panel closed (clicking someone opens it).
 The URL is updated in place with `history.replaceState`, so clicking around
 doesn't add browser history and Back leaves the page as usual. The link

@@ -186,3 +186,16 @@ config:
   origin: ElizabethII
   skipExpansion: []
   skipVisit: []
+
+configs:
+  wales:
+    origin: William
+    degrees: 2
+    siblingSteps: 1
+
+  grandchildren:
+    origin: CharlesIII
+    view: descendants
+    degrees: 2
+    skipExpansion:
+      - Harry

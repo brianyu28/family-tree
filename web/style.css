@@ -147,6 +147,7 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .menu label { display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
 .menu label:hover { background: var(--bg); }
 .menu label input { margin: 3px 0 0; flex: none; }
+.menu-hint { margin: 4px 8px 2px; color: var(--muted); font-size: 12px; }
 .menu label small { display: block; color: var(--muted); font-size: 12px; margin-top: 1px; }
 .menu-steps { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 6px 8px; padding: 4px 8px 6px; }
 .menu-steps .seg button { min-width: 28px; padding: 1px 8px; }
@@ -169,12 +170,26 @@ main { flex: 1; display: flex; min-height: 0; }
   display: flex; flex-direction: column; min-height: 0;
 }
 body.side-closed #side { display: none; }
-.tabs { display: flex; border-bottom: 1px solid var(--hair); padding: 0 8px; gap: 2px; flex: none; }
-.tabs button { border: 0; border-radius: 0; background: none; padding: 9px 10px 8px; color: var(--muted); border-bottom: 2px solid transparent; }
+.tabs { display: flex; border-bottom: 1px solid var(--hair); padding: 0 6px; gap: 0; flex: none; overflow-x: auto; scrollbar-width: none; }
+.tabs button { border: 0; border-radius: 0; background: none; padding: 9px 7px 8px; white-space: nowrap; color: var(--muted); border-bottom: 2px solid transparent; }
 .tabs button.active { color: var(--ink); border-bottom-color: var(--ink); font-weight: 550; }
 .pane { flex: 1; overflow: auto; padding: 14px 16px 24px; min-height: 0; }
 #pane-yaml { display: flex; flex-direction: column; gap: 8px; }
 #pane-yaml[hidden] { display: none; }
+.cfg-list { display: flex; flex-direction: column; gap: 4px; }
+.cfg-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; padding: 6px 10px; width: 100%; }
+.cfg-item.on { border-color: var(--accent); background: var(--accent-soft); }
+.cfg-item .cfg-title { font-weight: 600; }
+.cfg-item .cfg-sum { color: var(--muted); font-size: 12px; }
+.cfg-tag { color: var(--muted); font-size: 11px; font-weight: 400; margin-left: 4px; }
+.cfg-status { margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: var(--select-soft); font-size: 13px; }
+.cfg-status.same { background: none; padding: 0; color: var(--muted); font-size: 12px; }
+.cfg-status button { font-size: 12px; padding: 1px 8px; margin: 4px 4px 0 0; }
+.cfg-chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 0; }
+.cfg-chip { display: inline-flex; align-items: center; }
+.cfg-chip .xbtn { margin-left: 2px; }
+.cfg-add { width: 100%; margin-top: 2px; }
+.cfg-field .seg, .cfg-field input[type="checkbox"] { justify-self: start; width: auto; }
 #yaml-text { flex: 1; min-height: 300px; font: 12px/1.5 var(--mono); resize: none; white-space: pre; tab-size: 2; }
 
 @media (max-width: 820px) {
@@ -441,7 +456,6 @@ body:not(.side-closed) #peek { display: none; }
 /* View-only mode: no editing controls */
 body.readonly #open-btn, body.readonly #new-btn, body.readonly #undo-btn, body.readonly #redo-btn,
 body.readonly #export-btn, body.readonly .tabs button[data-tab="yaml"], body.readonly #dropzone,
-body.readonly .png-opt { display: none; }
 
 /* Changes that haven't been exported yet */
 #unexported {

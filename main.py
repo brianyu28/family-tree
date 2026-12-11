@@ -20,12 +20,17 @@ def main() -> None:
         type=Path,
         help="Output PNG path. Defaults to the YAML filename with a .png suffix.",
     )
+    parser.add_argument(
+        "-c",
+        "--config",
+        help="Name of one of the file's configs to use instead of the default config.",
+    )
     args = parser.parse_args()
 
     yaml_path = Path(args.yaml_path)
     output_path = args.output or yaml_path.with_suffix(".png")
 
-    family = load_family_file(yaml_path)
+    family = load_family_file(yaml_path, args.config)
     tree = build_tree(family)
     layout = layout_tree(tree)
     render_png(tree, layout, output_path)

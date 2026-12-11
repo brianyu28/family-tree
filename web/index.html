@@ -58,7 +58,7 @@
           </button>
 
           <fieldset>
-            <legend>Tree settings</legend>
+            <legend>This view</legend>
             <div class="menu-steps" title="How far away partners and siblings count as, when showing people within a number of steps">
               <span>A partner is</span>
               <div class="seg" id="opt-partner" role="radiogroup" aria-label="Steps to a partner">
@@ -71,14 +71,14 @@
               </div>
               <span>steps away</span>
             </div>
-            <label class="png-opt"><input type="checkbox" id="opt-skipexp" /> <span>Apply saved exclusions<small>Hide people skipped by config file</small></span></label>
-          </fieldset>
-
-          <fieldset>
-            <legend>Additional options</legend>
             <label><input type="checkbox" id="opt-dates" checked /> <span>Years on boxes</span></label>
             <label><input type="checkbox" id="opt-badges" checked /> <span>Badges for hidden relatives</span></label>
             <label><input type="checkbox" id="opt-lineage" checked /> <span>Highlight selected person’s lineage</span></label>
+            <p class="menu-hint">Each view starts with its own settings. Save changes in the Views tab.</p>
+          </fieldset>
+
+          <fieldset>
+            <legend>On this device</legend>
             <label><input type="checkbox" id="opt-motion" checked /> <span>Animate changes</span></label>
           </fieldset>
         </div>
@@ -94,6 +94,7 @@
       <div id="unexported" hidden>
         <span>Your changes are only saved on this device. Export them to keep them.</span>
         <button id="unexported-btn" class="primary">Export</button>
+        <button id="unexported-close" class="xbtn" title="Dismiss (the dot on Options still shows unexported changes)" aria-label="Dismiss">✕</button>
       </div>
       <div id="empty" hidden>
         <p>Nobody to show.</p>
@@ -123,6 +124,7 @@
         <button role="tab" data-tab="person" class="active">Details</button>
         <button role="tab" data-tab="relate">Relationship</button>
         <button role="tab" data-tab="outline">Outline</button>
+        <button role="tab" data-tab="views" title="Saved views of the tree">Views</button>
         <button role="tab" data-tab="yaml">YAML</button>
       </nav>
       <div class="pane" id="pane-person"></div>
@@ -143,6 +145,7 @@
         <p class="small muted">Unchecking someone hides them and everyone listed under them. ⌥-click to toggle just one person.</p>
         <div id="outline"></div>
       </div>
+      <div class="pane" id="pane-views" hidden></div>
       <div class="pane" id="pane-yaml" hidden>
         <div class="outline-bar">
           <button id="yaml-apply" class="primary" disabled>Apply edits</button>
