@@ -124,7 +124,7 @@ function lifespan(p) {
   return "";
 }
 
-/** "Buried Green-Wood Cemetery, Brooklyn · Lot 16874, Grave 139 · Map" for the details panel. */
+/** "Buried St George's Chapel, Windsor Castle · King George VI Memorial Chapel · Map" for the details panel. */
 function burialHtml(p) {
   if (!p.burialPlace && !p.burialPlot) return "";
   const map = p.burialPlace
