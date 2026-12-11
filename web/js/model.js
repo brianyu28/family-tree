@@ -235,6 +235,27 @@ export function distances(idx, focus, { maxDepth = Infinity, partnerCost = 1, si
   return dist;
 }
 
+/**
+ * Who a "+N" badge on `id` reveals: parents, children and partners not yet
+ * `shown` and not `hidden`, plus, with `siblings` (a sibling counts as 1
+ * step), siblings who aren't `blocked` either. A half-sibling comes only if a
+ * parent they share with `id` will be shown, so they're never revealed with
+ * no line back to `id`.
+ */
+export function revealable(idx, id, { siblings = false, shown = new Set(), hidden = new Set(), blocked = new Set() } = {}) {
+  const out = new Set();
+  for (const nb of idx.neighbors(id)) if (!shown.has(nb.id) && !hidden.has(nb.id)) out.add(nb.id);
+  if (!siblings) return out;
+  const myParents = new Set(idx.parents(id));
+  const willShow = (p) => shown.has(p) || (out.has(p) && !blocked.has(p));
+  for (const [s, kind] of idx.siblings(id)) {
+    if (shown.has(s) || hidden.has(s) || blocked.has(s)) continue;
+    if (kind === "half" && !idx.parents(s).some((p) => myParents.has(p) && willShow(p))) continue;
+    out.add(s);
+  }
+  return out;
+}
+
 /** Shortest path a → b as [{id, kind}] where kind is how this step relates to the previous one. */
 export function shortestPath(idx, a, b, blocked = new Set()) {
   if (a === b) return [{ id: a, kind: null }];

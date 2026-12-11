@@ -134,6 +134,19 @@ test("distances respect partner cost, blocked people and skipExpansion", () => {
   assert.ok(noExpand.has("Charles") && !noExpand.has("ElizabethII"));
 });
 
+test("badge reveals siblings only when they count as 1 step, and half-siblings only with a shared parent", () => {
+  const idx = M.buildIndex(load());
+  const shown = new Set(["Peter"]);
+  assert.deepEqual(M.revealable(idx, "Peter", { shown }), new Set(["Anne", "Mark"]));
+  // Stephanie is a half-sibling through Mark, who is revealed in the same click
+  assert.deepEqual(M.revealable(idx, "Peter", { siblings: true, shown }), new Set(["Anne", "Mark", "Stephanie"]));
+  // With Mark hidden she'd have no line back to Peter
+  assert.deepEqual(M.revealable(idx, "Peter", { siblings: true, shown, hidden: new Set(["Mark"]) }), new Set(["Anne"]));
+  assert.deepEqual(M.revealable(idx, "Peter", { siblings: true, shown, blocked: new Set(["Mark"]) }), new Set(["Anne", "Mark"]));
+  // Full siblings come even when their parents aren't shown
+  assert.ok(M.revealable(idx, "William", { siblings: true, shown: new Set(["William"]), hidden: new Set(["Charles", "Diana"]) }).has("Harry"));
+});
+
 test("YAML round trip keeps structure, order and unknown fields", () => {
   const f = load();
   const plain = M.toPlain(f);
