@@ -2088,7 +2088,7 @@ function updateRelate() {
   const anc = ancestryFor(a, b);
   const kind = anc ? S.relHighlight : "path";
   const details = [...new Set(ab.terms.map((t) => t.detail).filter(Boolean))];
-  const stepWord = { parent: "parent", child: "child", partner: "partner" };
+  const stepWord = { parent: "parent", child: "child", partner: "partner", sibling: "sibling" };
   const pathHtml = ab.path && ab.path.length > 1
     ? `<div class="path">${ab.path.map((p, i) => (i ? `<span class="step">→ ${stepWord[p.kind]} →</span>` : "") + chip(p.id)).join("")}</div>`
     : "";

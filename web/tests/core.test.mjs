@@ -134,6 +134,26 @@ test("distances respect partner cost, blocked people and skipExpansion", () => {
   assert.ok(noExpand.has("Charles") && !noExpand.has("ElizabethII"));
 });
 
+test("siblings with no recorded parents stay connected", () => {
+  // A's parents are recorded; A's siblings B and C come from a relationship with none.
+  const f = M.normalize({
+    people: { P: null, A: null, B: null, C: null, D: null },
+    relationships: [
+      { partners: ["P"], children: ["A"] },
+      { partners: [], children: ["A", "B", "C"] },
+      { partners: ["C", "D"] },
+    ],
+  }).family;
+  const idx = M.buildIndex(f);
+  const d2 = M.distances(idx, "P");
+  assert.deepEqual(Object.fromEntries(d2), { P: 0, A: 1, B: 3, C: 3, D: 4 });
+  assert.ok(!M.distances(idx, "A", { maxDepth: 1 }).has("B"));
+  assert.equal(M.distances(idx, "A", { maxDepth: 2 }).get("B"), 2);
+  assert.equal(M.distances(idx, "A", { siblingCost: 1 }).get("B"), 1);
+  assert.ok(!M.distances(idx, "A", { blocked: new Set(["C"]) }).has("D"));
+  assert.deepEqual(M.shortestPath(idx, "P", "D").map((s) => s.kind), [null, "child", "sibling", "partner"]);
+});
+
 test("badge reveals siblings only when they count as 1 step, and half-siblings only with a shared parent", () => {
   const idx = M.buildIndex(load());
   const shown = new Set(["Peter"]);

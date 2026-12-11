@@ -109,6 +109,7 @@ export function bloodRelations(idx, a, b, cache = new Map()) {
 const STEP_WORD = {
   parent: () => "parent",
   child: () => "child",
+  sibling: () => "sibling",
   partner: (current) => (current === false ? "former " : "") + "partner",
 };
 
