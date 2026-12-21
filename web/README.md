@@ -209,6 +209,33 @@ fields, ready for [`main.py`](../README.md#usage). While there are unsaved
 edits, **Options** shows a dot. The **YAML** tab shows the live source and lets
 you edit it directly.
 
+**Saving to the host**: a hosted site can let people save their edits back
+to it instead of exporting a file. Give the file's `examples/index.json`
+entry a `save` field with an address on the site, and the version of the
+file being served:
+
+```json
+[{ "file": "family.yaml", "title": "Our Family Tree",
+   "save": { "url": "/api/save", "base": "<version id, e.g. a git commit>" } }]
+```
+
+The viewer asks `GET <url>?file=family.yaml` whether this person may submit.
+An answer of `{"submit": true}` shows **Submit changes** in **Options** and on
+the unsaved-changes bar, beside Export. Submitting (with an optional note)
+sends `POST <url>` with JSON `{"file", "base", "yaml", "note"}`, where `base`
+is the version the edits started from. The site answers:
+
+| Status | Body | Meaning |
+| --- | --- | --- |
+| 200 | `{"commit", "message"?}` | Saved. `commit` becomes the new base, so a second submit works before the site has updated. `message` is shown with "Saved." |
+| 403 | `{"message"?}` | This person may not submit. |
+| 409 | `{"message"?}` | The file changed since it was opened. The edits stay; the viewer offers to export them and load the latest version. |
+| other | `{"message"?}` | Not saved; the edits stay. |
+
+How the site checks who's signed in and stores the file is up to it. With
+no `save` field (any plain static host, `serve.py`, or a file opened or
+dropped in), nothing changes.
+
 **Options → Export PNG** saves the tree as it is shown now (everyone currently
 visible, not just the part in view) as an image, without the focus,
 selection or lineage highlighting, or the badges for showing and hiding relatives.
