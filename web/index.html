@@ -53,6 +53,9 @@
           <button class="menu-item" id="export-btn" title="Download the tree as YAML">
             <span>Export YAML</span><span class="menu-note" id="export-note"></span>
           </button>
+          <button class="menu-item" id="submit-btn" title="Save your changes to the tree everyone sees" hidden>
+            <span>Submit changes…</span><span class="menu-note" id="submit-note"></span>
+          </button>
           <button class="menu-item" id="export-png-btn" title="Download the tree as it's shown now (every visible person) as a PNG image">
             <span>Export PNG</span>
           </button>
@@ -99,7 +102,8 @@
       <svg id="svg" role="img" aria-label="Family tree diagram"></svg>
       <div id="banner" hidden></div>
       <div id="unexported" hidden>
-        <span>Your changes are only saved on this device. Export them to keep them.</span>
+        <span id="unexported-text">Your changes are only saved on this device. Export them to keep them.</span>
+        <button id="unexported-submit" class="primary" hidden>Submit changes</button>
         <button id="unexported-btn" class="primary">Export</button>
         <button id="unexported-close" class="xbtn" title="Dismiss (the dot on Options still shows unexported changes)" aria-label="Dismiss">✕</button>
       </div>

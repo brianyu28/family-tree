@@ -1025,6 +1025,8 @@ function loadText(text, fileName, { fromDraft = false } = {}) {
   S.warnings = warnings;
   S.fileName = fileName;
   S.fileParam = null;
+  saveTo = null; // set again by setupSave for a file the host can save
+  updateSubmitUi();
   S.history = [];
   S.future = [];
   S.collapsed.clear();
@@ -1052,6 +1054,7 @@ async function loadUrl(url, label) {
     if (loadText(await res.text(), label ?? url.split("/").pop())) {
       S.fileParam = url.startsWith("../examples/") ? url.slice("../examples/".length) : url;
       syncUrl();
+      if (url.startsWith("../examples/")) await setupSave(S.fileName);
     }
   } catch (err) {
     toast("Couldn’t load " + url);
@@ -1074,6 +1077,10 @@ async function discoverExamples() {
           if (!f || !/\.ya?ml$/i.test(f)) continue;
           files.push(f);
           if (e && typeof e.title === "string" && e.title.trim()) fileTitles.set(f, e.title.trim());
+          // {"save": {"url": "/api/save", "base": "<commit>"}}: the host can save edits (see README, Saving to the host)
+          if (e && e.save && typeof e.save.url === "string") {
+            fileSaves.set(f, { url: new URL(e.save.url, res.url).href, base: typeof e.save.base === "string" ? e.save.base : null });
+          }
         }
       }
     }
@@ -1100,6 +1107,111 @@ async function discoverExamples() {
 const fileTitles = new Map();
 const fileTitle = () => fileTitles.get(S.fileName) ?? S.fileName;
 
+// ---------------------------------------------------------------------------
+// Saving to the host
+//
+// When examples/index.json gives a file a `save` address, the host can take edits
+// back. The viewer asks it (GET <url>?file=…) whether this person may submit, and
+// if so offers Submit changes beside Export. Submitting POSTs
+// {file, base, yaml, note}; `base` is the version the edits started from, so the
+// host can refuse them if someone else saved first. Answers, by status:
+//   200 {commit, message?}         saved; `commit` becomes the new base
+//   403                            this person may not submit
+//   409                            the file changed since it was opened
+//   other {message?}               any other error
+const fileSaves = new Map();
+/** The open file's save address, once the host has said this person may submit. */
+let saveTo = null; // { file, url, base, busy }
+
+async function setupSave(file, base) {
+  saveTo = null;
+  updateSubmitUi();
+  const s = fileSaves.get(file);
+  if (!s || !S.editable) return;
+  try {
+    const u = new URL(s.url);
+    u.searchParams.set("file", file);
+    const res = await fetch(u, { credentials: "same-origin", headers: { Accept: "application/json" } });
+    const ok = res.ok && (await res.json())?.submit === true;
+    if (ok && S.fileName === file) saveTo = { file, url: s.url, base: base ?? s.base, busy: false };
+  } catch { /* the host can't take edits now: Export still works */ }
+  updateSubmitUi();
+}
+
+function updateSubmitUi() {
+  const can = !!saveTo && S.fileName === saveTo.file;
+  $("#submit-btn").hidden = !can;
+  $("#unexported-submit").hidden = !can;
+  $("#unexported-btn").classList.toggle("primary", !can);
+  $("#unexported-text").textContent = can
+    ? "Your changes are only on this device until you submit them."
+    : "Your changes are only saved on this device. Export them to keep them.";
+}
+
+function openSubmit() {
+  closeMenu();
+  if (!saveTo || saveTo.busy) return;
+  if (!hasUnexported() && !S.dirty) { toast("No changes to submit"); return; }
+  showBanner(`<label class="submit-note">Submit your changes? <input id="submit-note-input" type="text" maxlength="300" placeholder="Note (optional), e.g. where it’s from" /></label>`, [
+    ["Submit", () => submitChanges($("#submit-note-input").value), "primary"],
+    ["Cancel", hideBanner],
+  ]);
+  const input = $("#submit-note-input");
+  input.focus();
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitChanges(input.value); }
+    if (e.key === "Escape") { e.stopPropagation(); hideBanner(); }
+  });
+}
+
+async function submitChanges(note) {
+  if (!saveTo || saveTo.busy) return;
+  const to = saveTo, yaml = currentYaml();
+  to.busy = true;
+  showBanner(`<span>Submitting…</span>`);
+  let res, body = {};
+  try {
+    res = await fetch(to.url, {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ file: to.file, base: to.base, yaml, note: String(note ?? "").trim() }),
+    });
+    body = await res.json().catch(() => ({}));
+  } catch (err) {
+    res = null;
+    body = { message: "Couldn’t reach the site. Check the connection and try again." };
+  } finally {
+    to.busy = false;
+  }
+  const msg = typeof body.message === "string" ? body.message : "";
+  if (res?.ok && typeof body.commit === "string") {
+    to.base = body.commit;
+    if (currentYaml() === yaml) {
+      S.baseline = yaml;
+      S.dirty = false;
+      localStorageSafe.remove(DRAFT_KEY);
+    } else saveDraft(); // edited while it was sending: keep the newer edits as a draft
+    updateUnexported();
+    refresh();
+    showBanner(`<span>Saved.${msg ? " " + esc(msg) : ""}</span>`, [["OK", hideBanner]]);
+    toast("Changes submitted");
+  } else if (res?.status === 409) {
+    showBanner(`<span>${esc(msg || "Someone else saved changes since you opened this tree, so yours weren’t saved.")} Export your edits to keep a copy, then load the latest version and make them again.</span>`, [
+      ["Export YAML", () => exportYaml(), "primary"],
+      ["Load latest (drops your edits)", () => { localStorageSafe.remove(DRAFT_KEY); leaving = true; location.reload(); }],
+      ["Dismiss", hideBanner],
+    ]);
+  } else if (res?.status === 403) {
+    saveTo = null;
+    updateSubmitUi();
+    showBanner(`<span>${esc(msg || "You can’t submit changes to this tree.")} Export them instead to keep them.</span>`, [["Export YAML", () => { hideBanner(); exportYaml(); }, "primary"], ["Dismiss", hideBanner]]);
+  } else {
+    showBanner(`<span>Your changes weren’t saved: ${esc(msg || (res ? `the site answered ${res.status}` : "unknown error"))}. They’re still here; try again or export them.</span>`, [
+      ["Try again", () => openSubmit(), "primary"], ["Dismiss", hideBanner],
+    ]);
+  }
+}
+
 function currentYaml() {
   return M.toYaml(S.family, jsyaml.dump);
 }
@@ -1121,7 +1233,8 @@ function download(blob, fileName) {
 
 function exportYaml() {
   download(new Blob([currentYaml()], { type: "text/yaml" }), exportBaseName() + ".yaml");
-  S.baseline = currentYaml();
+  // Where the host can take edits, they stay "unsaved" until submitted, even once exported.
+  if (!saveTo) S.baseline = currentYaml();
   updateUnexported();
 }
 
@@ -1221,8 +1334,9 @@ function updateUnexported() {
 }
 // Leaving with changes that were never exported: the browser shows its own "Leave site?" prompt.
 // (Mobile Safari mostly ignores this; the reminder bar covers phones.)
+let leaving = false; // set when the page reloads on purpose (Load latest)
 window.addEventListener("beforeunload", (e) => {
-  if (hasUnexported()) { e.preventDefault(); e.returnValue = ""; }
+  if (!leaving && hasUnexported()) { e.preventDefault(); e.returnValue = ""; }
 });
 
 const localStorageSafe = {
@@ -1231,7 +1345,8 @@ const localStorageSafe = {
   remove(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
 function saveDraft() {
-  localStorageSafe.set(DRAFT_KEY, { fileName: S.fileName, yaml: currentYaml(), savedAt: Date.now() });
+  // `base`: the host's version the edits started from, so a restored draft can't overwrite newer changes
+  localStorageSafe.set(DRAFT_KEY, { fileName: S.fileName, yaml: currentYaml(), savedAt: Date.now(), base: saveTo?.file === S.fileName ? saveTo.base : undefined });
   updateUnexported();
 }
 
@@ -1246,8 +1361,9 @@ function showBanner(html, buttons = []) {
     b.append(btn);
   }
   b.hidden = false;
+  document.body.classList.add("has-banner"); // the banner takes the unexported bar's place
 }
-function hideBanner() { $("#banner").hidden = true; }
+function hideBanner() { $("#banner").hidden = true; document.body.classList.remove("has-banner"); }
 
 // ---------------------------------------------------------------------------
 // Search + pickers (shared dropdown)
@@ -1457,6 +1573,8 @@ $("#side-btn").onclick = () => {
 $("#peek").onclick = openSide;
 $("#reset-btn").onclick = () => { closeMenu(); resetView(); };
 $("#unexported-btn").onclick = () => exportYaml();
+$("#unexported-submit").onclick = () => openSubmit();
+$("#submit-btn").onclick = () => openSubmit();
 // Dismissed until another file is opened (or the page reloads)
 $("#unexported-close").onclick = () => { S.unexportedDismissed = true; updateUnexported(); };
 $("#open-btn").onclick = () => $("#file-input").click();
@@ -2562,7 +2680,7 @@ window.addEventListener("resize", () => {});
   if (S.editable && draft?.yaml) {
     const ago = Math.round((Date.now() - draft.savedAt) / 60000);
     showBanner(`<span>Unsaved edits to <b>${esc(draft.fileName)}</b> from ${ago < 1 ? "just now" : ago < 120 ? ago + " min ago" : Math.round(ago / 60) + " h ago"}.</span>`, [
-      ["Restore", () => { hideBanner(); loadText(draft.yaml, draft.fileName, { fromDraft: true }); }, "primary"],
+      ["Restore", () => { hideBanner(); if (loadText(draft.yaml, draft.fileName, { fromDraft: true }) && draft.base) setupSave(draft.fileName, draft.base); }, "primary"],
       ["Discard", () => { hideBanner(); localStorageSafe.remove(DRAFT_KEY); }],
     ]);
   }
