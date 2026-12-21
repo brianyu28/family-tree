@@ -73,6 +73,8 @@ const UNNAMED_LABELS = { identifier: "Identifier", unknown: "“Name unknown”"
 // their precision: "1910-06-15", "1832-08", "1893", "1883/1884", "c. 1831",
 // "before 1935", "1923?".
 
+// Shown right under Name in the editor rather than with the other optional fields.
+const FULL_NAME_UI = ["fullName", "Full name", "text", "formal or legal name, if different"];
 const PERSON_FIELD_UI = [
   ["previousName", "Previous name", "text", "an earlier name"],
   ["maidenName", "Maiden name", "text", "birth surname"],
@@ -122,7 +124,7 @@ function lifespan(p) {
   return "";
 }
 
-/** "Buried Oak Hill Cemetery, Springfield · Lot 12, Grave 3 · Map" for the details panel. */
+/** "Buried St George's Chapel, Windsor Castle · King George VI Memorial Chapel · Map" for the details panel. */
 function burialHtml(p) {
   if (!p.burialPlace && !p.burialPlot) return "";
   const map = p.burialPlace
@@ -1257,7 +1259,7 @@ function searchPeople(q, limit = 12) {
   const toks = q.split(/\s+/);
   const out = [];
   for (const [id, p] of S.family.people) {
-    const hay = fold(`${p.name ?? ""} ${p.secondaryName ?? ""} ${p.maidenName ?? ""} ${p.previousName ?? ""} ${id}`);
+    const hay = fold(`${p.name ?? ""} ${p.fullName ?? ""} ${p.secondaryName ?? ""} ${p.maidenName ?? ""} ${p.previousName ?? ""} ${id}`);
     if (!toks.every((t) => hay.includes(t))) continue;
     const nm = fold(p.name ?? id);
     const score = nm.startsWith(q) ? 0 : nm.split(/\s+/).some((w) => w.startsWith(toks[0])) ? 1 : fold(id).includes(q) ? 3 : 2;
@@ -1775,6 +1777,7 @@ function renderPerson() {
 
   const life = lifeLine(p);
   const nee = p.maidenName && !String(p.name ?? "").includes(p.maidenName) ? `née ${p.maidenName}` : "";
+  const full = p.fullName && String(p.fullName).trim() !== String(p.name ?? "").trim() ? String(p.fullName) : "";
   const fieldRow = ([key, label, kind, hint]) => {
     const v = p[key] ?? "";
     if (kind === "gender") {
@@ -1795,6 +1798,7 @@ function renderPerson() {
     ${warningsHtml()}
     <div class="p-head">
       <h2>${esc(name(id))}</h2>
+      ${full ? `<div class="full">${esc(full)}</div>` : ""}
       ${p.secondaryName || nee ? `<div class="sub">${esc([p.secondaryName, nee].filter(Boolean).join(" · "))}</div>` : ""}
       ${life ? `<div class="life">${esc(life)}</div>` : ""}
       ${burialHtml(p)}
@@ -1819,6 +1823,7 @@ function renderPerson() {
 
     ${ED(`<h3>Edit</h3>
     <label class="field"><span>Name</span><input id="f-name" value="${esc(p.name ?? "")}" placeholder="${esc(id)}" /></label>
+    ${fieldRow(FULL_NAME_UI)}
     <label class="field"><span>Secondary</span><input id="f-sec" value="${esc(p.secondaryName ?? "")}" placeholder="e.g. 1926–2022, 李小龍" /></label>
     <label class="field"><span>Identifier</span><input id="f-id" value="${esc(id)}" spellcheck="false" /><span class="err" id="f-id-err"></span></label>
     ${PERSON_FIELD_UI.map(fieldRow).join("")}
