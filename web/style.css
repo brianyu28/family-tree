@@ -171,8 +171,13 @@ main { flex: 1; display: flex; min-height: 0; }
   display: flex; flex-direction: column; min-height: 0;
 }
 body.side-closed #side { display: none; }
-.tabs { display: flex; border-bottom: 1px solid var(--hair); padding: 0 6px; gap: 0; flex: none; overflow-x: auto; scrollbar-width: none; }
-.tabs button { border: 0; border-radius: 0; background: none; padding: 9px 7px 8px; white-space: nowrap; color: var(--muted); border-bottom: 2px solid transparent; }
+.tabs { display: flex; border-bottom: 1px solid var(--hair); padding: 0 6px; gap: 0; flex: none; overflow-x: auto; scrollbar-width: none; position: relative; }
+.tabs::-webkit-scrollbar { display: none; }
+/* More tabs beyond an edge: fade it out (classes set in app.js) */
+.tabs.more-left { --fade-left: 28px; }
+.tabs.more-right { --fade-right: 28px; }
+.tabs.more-left, .tabs.more-right { mask-image: linear-gradient(to right, transparent, #000 var(--fade-left, 0px), #000 calc(100% - var(--fade-right, 0px)), transparent); }
+.tabs button { flex: none; border: 0; border-radius: 0; background: none; padding: 9px 6px 8px; white-space: nowrap; color: var(--muted); border-bottom: 2px solid transparent; }
 .tabs button.active { color: var(--ink); border-bottom-color: var(--ink); font-weight: 550; }
 .pane { flex: 1; overflow: auto; padding: 14px 16px 24px; min-height: 0; }
 #pane-yaml { display: flex; flex-direction: column; gap: 8px; }
@@ -375,6 +380,21 @@ dl.kin dd { margin: 0; display: flex; flex-wrap: wrap; gap: 4px; }
 li.collapsed > ul { display: none; }
 
 .warnings { background: var(--select-soft); border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-bottom: 10px; }
+/* Dates tab */
+#dates-of button { font-size: 12px; padding: 2px 9px; }
+#dates-out > h3:first-child { margin-top: 16px; }
+ul.dates { list-style: none; margin: 0; padding: 0; }
+ul.dates li { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; }
+.date-day { flex: none; width: 20px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.date-who { flex: 1; min-width: 0; }
+.date-what { flex: none; color: var(--muted); font-size: 12px; }
+.date-name { color: inherit; text-decoration: none; }
+.date-name:hover { text-decoration: underline; text-underline-offset: 2px; }
+.date-gaps { font-size: 13px; }
+.date-gaps summary { cursor: pointer; padding: 2px 0; }
+.date-gaps details[open] { margin-bottom: 10px; }
+.date-gaps p { margin: 4px 0; }
+.date-gaps code { white-space: nowrap; }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
 .stats div { background: var(--bg); border-radius: 8px; padding: 8px; }
 .stats b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }

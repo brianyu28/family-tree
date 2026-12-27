@@ -1,5 +1,5 @@
 // Unit tests for the web viewer's pure modules. No dependencies:
-//   node --test web/tests/
+//   node --test web/tests/*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as M from "../js/model.js";
@@ -440,7 +440,7 @@ test("configs: defaults, view fields and bad values", () => {
   const x = family.configs.get("x");
   assert.deepEqual(x, { partnerSteps: 1, extra: { note: "kept" } });
   assert.deepEqual(M.resolveConfig(family, x), {
-    focus: "A", mode: "family", degree: Infinity, partnerCost: 1, siblingCost: 2, showDates: true, badges: true, lineage: true, unnamed: "identifier", expand: [], skipExpansion: [], skipVisit: [],
+    focus: "A", mode: "family", degree: Infinity, partnerCost: 1, siblingCost: 2, showDates: true, badges: true, lineage: true, unnamed: "identifier", englishFirst: false, expand: [], skipExpansion: [], skipVisit: [],
   });
   // People with no name default to their identifier when editing, "Name unknown" when view-only
   assert.equal(M.resolveConfig(family, x, { editable: false }).unnamed, "unknown");
@@ -452,7 +452,7 @@ test("configs: defaults, view fields and bad values", () => {
   const r = M.resolveConfig(family, { origin: "B", view: "descendants", degrees: 2, siblingSteps: 1, showYears: false, extra: {} });
   assert.deepEqual([r.focus, r.mode, r.degree, r.siblingCost, r.showDates, r.badges], ["B", "desc", 2, 1, false, true]);
   assert.deepEqual(M.viewToConfig(r), {
-    view: "descendants", degrees: 2, partnerSteps: 0, siblingSteps: 1, showYears: false, showBadges: true, highlightLineage: true, unnamed: "identifier", origin: "B",
+    view: "descendants", degrees: 2, partnerSteps: 0, siblingSteps: 1, showYears: false, showBadges: true, highlightLineage: true, unnamed: "identifier", englishFirst: false, origin: "B",
   });
   // Display options must be true or false
   assert.equal(M.normalize({ people: { A: {} }, config: { showYears: "no" } }).warnings.length, 1);
@@ -514,4 +514,27 @@ test("boxName: a name, or for people without one what the view says", () => {
   assert.equal(M.boxName(f, "B", "identifier"), "B");
   assert.equal(M.boxName(f, "B", "unknown"), "Name unknown");
   assert.equal(M.boxName(f, "B", "blank"), "");
+});
+
+test("personNames: englishFirst swaps a name in another script with an English secondary name", () => {
+  const swapped = (name, secondaryName) => M.personNames({ name, secondaryName }, true).name !== (name ?? "");
+  assert.deepEqual(M.personNames({ name: "葉貞君", secondaryName: "Evelina Yu" }, true), { name: "Evelina Yu", secondary: "葉貞君" });
+  assert.deepEqual(M.personNames({ name: "葉貞君", secondaryName: "Evelina Yu" }), { name: "葉貞君", secondary: "Evelina Yu" });
+  assert.ok(swapped("Мария", "Maria"));
+  // Already in English, no English name to use, or a note rather than a name
+  for (const [n, s] of [["Bessie Yu", "黃雪圖"], ["Corinne", "“Corky”"], ["José", "Joe"], ["Wendy 陳", "Wendy Chen"], ["吳東泰", undefined],
+    ["李小龍", "1940–1973"], ["李小龍", "b. 1940"], ["李小龍", "born 1940"], ["李小龍", "李振藩"], ["+3", "Others"], [undefined, "Ann"]]) {
+    assert.ok(!swapped(n, s), `${n} / ${s}`);
+  }
+  assert.deepEqual(M.personNames(undefined, true), { name: "", secondary: "" });
+});
+
+test("englishFirst: only offered when it would change something, and used in relationships", () => {
+  const f = M.normalize({ people: { A: { name: "Ann" }, B: { name: "葉貞君", secondaryName: "Evelina Yu" } }, relationships: [{ partners: ["A", "B"] }] }).family;
+  assert.equal(M.englishFirstApplies(f), true);
+  assert.equal(M.englishFirstApplies(M.normalize({ people: { A: { name: "Ann", secondaryName: "安" } } }).family), false);
+  assert.equal(M.displayName(f, "B", true), "Evelina Yu");
+  assert.equal(M.boxName(f, "B", "blank", true), "Evelina Yu");
+  const name = (id) => M.displayName(f, id, true);
+  assert.equal(sentence(f, "A", "B", describe(M.buildIndex(f), "A", "B", name), name), "Evelina Yu is Ann’s partner.");
 });

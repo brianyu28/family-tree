@@ -69,6 +69,7 @@ config:
   highlightLineage: true     # highlight the selected person's ancestors and descendants (web only)
   unnamed: identifier        # boxes of people with no name: identifier, unknown ("Name unknown") or blank
                              # (default: identifier when editing, unknown when view-only; blank for the PNG generator)
+  englishFirst: false        # show an English secondaryName before a name in another script (web only)
   expand: []                 # people whose hidden relatives are shown, as if their +N badge were clicked (web only)
   skipExpansion:             # shown, but not expanded any further
     - AndrewMountbattenWindsor

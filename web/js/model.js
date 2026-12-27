@@ -144,6 +144,8 @@ export const CONFIG_FIELDS = {
     expect: UNNAMED.join(" or "),
     fallback: (f, { editable = true } = {}) => (editable ? "identifier" : "unknown"),
   },
+  // Show an English secondary name in place of a name in another script (see personNames)
+  englishFirst: oneOf([true, false], false),
   // People whose "+N" badge is open: their hidden relatives are shown, in this order
   expand: personList(),
   skipExpansion: personList(),
@@ -214,6 +216,7 @@ export function resolveConfig(f, config, opts = {}) {
     badges: get("showBadges"),
     lineage: get("highlightLineage"),
     unnamed: get("unnamed"),
+    englishFirst: get("englishFirst"),
     expand: [...get("expand")],
     skipExpansion: [...get("skipExpansion")],
     skipVisit: [...get("skipVisit")],
@@ -221,7 +224,7 @@ export function resolveConfig(f, config, opts = {}) {
 }
 
 /** The view fields of a config describing what the viewer shows (the inverse of resolveConfig). */
-export function viewToConfig({ focus, mode, degree, partnerCost, siblingCost, showDates, badges, lineage, unnamed }) {
+export function viewToConfig({ focus, mode, degree, partnerCost, siblingCost, showDates, badges, lineage, unnamed, englishFirst }) {
   const out = {
     view: { family: "family", anc: "ancestors", desc: "descendants" }[mode],
     // No focus = everyone, which "all degrees from the origin" also shows
@@ -232,6 +235,7 @@ export function viewToConfig({ focus, mode, degree, partnerCost, siblingCost, sh
     showBadges: badges,
     highlightLineage: lineage,
     unnamed,
+    englishFirst,
   };
   if (focus) out.origin = focus;
   return out;
@@ -436,18 +440,40 @@ export function buildIndex(f) {
   };
 }
 
-export function displayName(f, id) {
-  const p = f.people.get(id);
-  return (p && p.name) || id;
+/** Has letters, but none from the Latin alphabet: "黃雪圖", but not "Bessie Yu" or "+3". */
+const inOtherScript = (s) => /\p{L}/u.test(s) && !/\p{Script=Latin}/u.test(s);
+/** Could be a name in English (or anything else in the Latin alphabet, such as pinyin), not a note like "b. 1926" or "1926–2022". */
+const looksEnglish = (s) => /\p{Script=Latin}{2}/u.test(s) && !/\d/.test(s);
+
+/** Whether someone's name is in another script and their secondary name is in English. */
+const hasEnglishSecondary = (p) => !!p?.name && !!p.secondaryName && inOtherScript(String(p.name)) && looksEnglish(String(p.secondaryName));
+
+/** Whether a config's `englishFirst` setting would make a difference to anyone. */
+export function englishFirstApplies(f) {
+  return [...f.people.values()].some(hasEnglishSecondary);
+}
+
+/**
+ * A person's name and secondary name in the order to show them ("" if not
+ * recorded). With `englishFirst`, someone whose name is in another script and
+ * whose secondary name is in English has the two swapped.
+ */
+export function personNames(p, englishFirst = false) {
+  const name = String(p?.name ?? ""), secondary = String(p?.secondaryName ?? "");
+  return englishFirst && hasEnglishSecondary(p) ? { name: secondary, secondary: name } : { name, secondary };
+}
+
+export function displayName(f, id, englishFirst = false) {
+  return personNames(f.people.get(id), englishFirst).name || id;
 }
 
 /**
  * What a box says for a person, given a config's `unnamed` setting: their
  * name, or if they have none their identifier, "Name unknown" or nothing.
  */
-export function boxName(f, id, unnamed = "identifier") {
-  const p = f.people.get(id);
-  if (p && p.name) return String(p.name);
+export function boxName(f, id, unnamed = "identifier", englishFirst = false) {
+  const { name } = personNames(f.people.get(id), englishFirst);
+  if (name) return name;
   return { identifier: id, unknown: "Name unknown", blank: "" }[unnamed] ?? id;
 }
 

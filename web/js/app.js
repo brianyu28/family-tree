@@ -4,6 +4,7 @@
 import * as M from "./model.js";
 import { describe, sentence, bloodRelations } from "./kinship.js";
 import { computeLayout, DIM } from "./layout.js";
+import { DATE_FORMATS, DATE_HINT, MONTH_NAMES, calendarDay, formatDate, parseDate, upcomingDates } from "./dates.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -30,6 +31,7 @@ const S = {
   lineage: true, // highlight the selected person's ancestors and descendants
   showDates: true, // years line on boxes
   unnamed: "identifier", // boxes of people with no name: "identifier" | "unknown" | "blank" (see M.boxName)
+  englishFirst: false, // show an English secondary name before a name in another script (see M.personNames)
   partnerCost: 0, // steps to a partner (0 or 1) when counting degrees
   siblingCost: 2, // steps to a sibling (1, or 2 through a parent)
   configName: null, // the config the view started from (null = the file's own default config); see M.configNames
@@ -45,6 +47,7 @@ const S = {
   relHighlight: "ancestors", // Relationship tab: "ancestors" or "path"
   selRel: null, // selected partnership (the relationship object itself; survives index shifts)
   tab: "person",
+  datesOf: "shown", // Dates tab: "shown" (people in the current view) or "all"
   visible: new Set(),
   layout: null,
   prevPos: new Map(),
@@ -65,13 +68,14 @@ const configLabel = (n = S.configName) => n ?? "default";
 
 // People with no name recorded: their identifier if the view shows identifiers
 // on boxes, otherwise "Name unknown" (text elsewhere can't be left blank).
-const name = (id) => (S.unnamed === "identifier" || S.family?.people.get(id)?.name ? M.displayName(S.family, id) : "Name unknown");
+const name = (id) => (S.unnamed === "identifier" || S.family?.people.get(id)?.name ? M.displayName(S.family, id, S.englishFirst) : "Name unknown");
+/** Someone's name and secondary name, in the order the view shows them. */
+const namesOf = (p) => M.personNames(p, S.englishFirst);
 const UNNAMED_LABELS = { identifier: "Identifier", unknown: "“Name unknown”", blank: "Empty box" };
 
 // ---------------------------------------------------------------------------
 // Optional person fields (see web/README.md). Dates are free text that keep
-// their precision: "1908-12-04", "1828-12", "1898", "1876/1877", "c. 1827",
-// "before 1940", "1920?".
+// their precision; DATE_FORMATS in dates.js lists the ones that are understood.
 
 // Shown right under Name in the editor rather than with the other optional fields.
 const FULL_NAME_UI = ["fullName", "Full name", "text", "formal or legal name, if different"];
@@ -87,26 +91,13 @@ const PERSON_FIELD_UI = [
   ["burialPlot", "Plot", "text", "section, lot, grave"],
   ["notes", "Notes", "textarea", ""],
 ];
-const DATE_HINT = "YYYY-MM-DD, YYYY, c. 1850…";
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** "1908-12-04" → "4 Dec 1908", "1828-12" → "Dec 1828"; anything else as written. */
-function fmtDate(v) {
-  if (v == null || v === "") return "";
-  const s = String(v);
-  let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  if (m) return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
-  m = /^(\d{4})-(\d{2})$/.exec(s);
-  if (m) return `${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
-  return s;
-}
 
 /** Short year for boxes: "1876/1877" → "1876/77", "c. 1827" → "c. 1827", "before 1940" → "bef. 1940". */
 function shortYear(v) {
   if (v == null || v === "") return "";
   const s = String(v);
   const m = /(\d{4})(?:\/(\d{2,4}))?/.exec(s);
-  if (!m) return s.length <= 8 ? s : "";
+  if (!m) return s.length <= 8 && !parseDate(s) ? s : ""; // "unknown", but not "????-12"
   let y = m[1] + (m[2] ? "/" + m[2].slice(-2) : "");
   if (/^(c\.|ca\.?|abt|about)/i.test(s)) y = "c. " + y;
   else if (/^bef/i.test(s)) y = "bef. " + y;
@@ -135,7 +126,7 @@ function burialHtml(p) {
 
 /** "4 Dec 1908, Brooklyn – 22 Jul 1999" for the details panel. */
 function lifeLine(p) {
-  const part = (date, place) => [fmtDate(date), place].filter(Boolean).join(", ");
+  const part = (date, place) => [formatDate(date), place].filter(Boolean).join(", ");
   const b = part(p.born, p.birthPlace), d = part(p.died, p.deathPlace);
   if (b && d) return `${b} – ${d}`;
   if (b) return `Born ${b}`;
@@ -363,8 +354,8 @@ function truncate(t, size, maxW, weight) {
 const labelCache = new Map();
 function label(id) {
   const p = S.family.people.get(id) || {};
-  const nm = M.boxName(S.family, id, S.unnamed);
-  const sub = p.secondaryName ? String(p.secondaryName) : "";
+  const nm = M.boxName(S.family, id, S.unnamed, S.englishFirst);
+  const sub = namesOf(p).secondary;
   const yrs = S.showDates ? lifespan(p) : "";
   const key = nm + "\u0000" + sub + "\u0000" + yrs;
   if (labelCache.has(key)) return labelCache.get(key);
@@ -707,12 +698,18 @@ function applyConfigView(name) {
   S.configName = name;
   const c = resolvedConfig();
   Object.assign(S, { focus: c.focus, selected: c.focus, mode: c.mode, degree: c.degree, partnerCost: c.partnerCost, siblingCost: c.siblingCost,
-    showDates: c.showDates, badges: c.badges, lineage: c.lineage, unnamed: c.unnamed });
-  labelCache.clear(); // the years line on boxes may have changed
+    showDates: c.showDates, badges: c.badges, lineage: c.lineage, unnamed: c.unnamed, englishFirst: c.englishFirst });
+  relabel(); // the names and years on boxes may have changed
   Object.assign(S, { hidden: new Set(), hiddenAnc: new Set(), stopAt: new Set(), path: null, ancestry: null, selRel: null, addMode: null });
   resetRevealed();
   expandAll(c.expand);
   syncViewControls();
+}
+
+/** After a setting changes what people are called: forget cached box labels and rename the Relationship tab's picks. */
+function relabel() {
+  labelCache.clear();
+  for (const picker of [relPickA, relPickB]) if (picker.id) picker.set(S.family.people.has(picker.id) ? picker.id : null);
 }
 
 /**
@@ -770,6 +767,7 @@ function viewConfigFields(base) {
   const fields = M.viewToConfig(S);
   // Left unset, editors and viewers each get their own default
   if (base.unnamed === undefined && S.unnamed === M.CONFIG_FIELDS.unnamed.fallback(S.family, { editable: S.editable })) fields.unnamed = null;
+  if (base.englishFirst === undefined && !S.englishFirst) fields.englishFirst = null;
   return {
     ...fields,
     expand: expand.length ? expand : null,
@@ -888,8 +886,8 @@ function resetView() {
   applyConfigView(S.configName);
   if (same) {
     Object.assign(S, { focus: v.focus, mode: v.mode, degree: v.degree, selected: v.selected, partnerCost: v.partnerCost, siblingCost: v.siblingCost,
-      showDates: v.showDates, badges: v.badges, lineage: v.lineage, unnamed: v.unnamed });
-    labelCache.clear();
+      showDates: v.showDates, badges: v.badges, lineage: v.lineage, unnamed: v.unnamed, englishFirst: v.englishFirst });
+    relabel();
     S.hiddenAnc = new Set(v.hiddenAnc);
     S.stopAt = new Set(v.stopAt);
     syncViewControls();
@@ -1377,7 +1375,7 @@ function searchPeople(q, limit = 12) {
   for (const [id, p] of S.family.people) {
     const hay = fold(`${p.name ?? ""} ${p.fullName ?? ""} ${p.secondaryName ?? ""} ${p.maidenName ?? ""} ${p.previousName ?? ""} ${id}`);
     if (!toks.every((t) => hay.includes(t))) continue;
-    const nm = fold(p.name ?? id);
+    const nm = fold(namesOf(p).name || id);
     const score = nm.startsWith(q) ? 0 : nm.split(/\s+/).some((w) => w.startsWith(toks[0])) ? 1 : fold(id).includes(q) ? 3 : 2;
     out.push({ id, score });
   }
@@ -1403,9 +1401,9 @@ function makePicker(input, { onPick, placeholderEmpty = "No matches" } = {}) {
     pop.style.width = Math.max(r.width, 260) + "px";
     pop.innerHTML = results.length
       ? results.map((id, i) => {
-          const p = S.family.people.get(id) || {};
+          const { secondary } = namesOf(S.family.people.get(id));
           const where = !S.visible.has(id) ? " · not in view" : "";
-          return `<li data-id="${esc(id)}" class="${i === active ? "active" : ""}"><span>${esc(name(id))}</span><span class="meta">${esc(p.secondaryName ? p.secondaryName + " · " : "")}${esc(id)}${where}</span></li>`;
+          return `<li data-id="${esc(id)}" class="${i === active ? "active" : ""}"><span>${esc(name(id))}</span><span class="meta">${esc(secondary ? secondary + " · " : "")}${esc(id)}${where}</span></li>`;
         }).join("")
       : `<li class="none">${placeholderEmpty}</li>`;
     pop.hidden = false;
@@ -1476,6 +1474,7 @@ function syncUrl() {
     else if (S.focus && !S.selected && !S.selRel) p.set("sel", ""); // empty = nobody selected
     if (S.selRel && S.family.relationships.includes(S.selRel)) p.set("rel", String(S.family.relationships.indexOf(S.selRel)));
     if (S.tab !== "person") p.set("tab", S.tab);
+    if (S.tab === "dates" && S.datesOf !== "shown") p.set("dates", S.datesOf);
     const editParam = new URLSearchParams(location.search).get("edit");
     if (editParam === "0" || editParam === "1") p.set("edit", editParam);
     if (document.body.classList.contains("side-closed") && !window.matchMedia?.("(max-width: 820px)").matches) p.set("panel", "closed");
@@ -1506,6 +1505,7 @@ function renderToolbar() {
   $("#deg-unit").textContent = !S.focus ? "— no focus:" : gens ? (S.degree === 1 ? "generation of" : "generations of") : (S.degree === 1 ? "degree from" : "degrees from");
   $("#focus-chip").textContent = S.focus ? name(S.focus) : "everyone shown";
   $(".focus-wrap").classList.toggle("none", !S.focus);
+  $("#opt-english").closest("label").hidden = !M.englishFirstApplies(S.family);
   $("#tidy-btn").disabled = !!S.layout?.tidy;
   $("#undo-btn").disabled = !S.history.length;
   $("#redo-btn").disabled = !S.future.length;
@@ -1532,7 +1532,7 @@ $("#focus-clear").onclick = clearFocus;
 $("#focus-chip").onclick = () => { if (S.focus) { select(S.focus); centerOn(S.focus); } else if (S.selected) setFocus(S.selected); };
 // Steps to a partner / sibling: a two-way choice each (the config sets where they start)
 const STEP_SEGS = [["#opt-partner", "partnerCost"], ["#opt-sibling", "siblingCost"]];
-const VIEW_CHECKS = [["#opt-dates", "showDates"], ["#opt-badges", "badges"], ["#opt-lineage", "lineage"]];
+const VIEW_CHECKS = [["#opt-dates", "showDates"], ["#opt-badges", "badges"], ["#opt-lineage", "lineage"], ["#opt-english", "englishFirst"]];
 /** Show the view's settings in the Options menu (the view or the switch to another one sets them). */
 function syncViewControls() {
   for (const [sel, key] of STEP_SEGS) $$("button", $(sel)).forEach((b) => b.setAttribute("aria-checked", String(Number(b.dataset.cost) === S[key])));
@@ -1553,7 +1553,8 @@ syncViewControls();
 $("#opt-badges").onchange = (e) => { S.badges = e.target.checked; refresh(); };
 $("#opt-lineage").onchange = (e) => { S.lineage = e.target.checked; refresh(); };
 $("#opt-dates").onchange = (e) => { S.showDates = e.target.checked; labelCache.clear(); refresh(); };
-$("#opt-unnamed").onchange = (e) => { S.unnamed = e.target.value; labelCache.clear(); refresh(); };
+$("#opt-unnamed").onchange = (e) => { S.unnamed = e.target.value; relabel(); refresh(); };
+$("#opt-english").onchange = (e) => { S.englishFirst = e.target.checked; relabel(); refresh(); };
 $("#opt-motion").checked = motion;
 $("#opt-motion").onchange = (e) => { motion = e.target.checked; };
 $("#undo-btn").onclick = undo;
@@ -1644,8 +1645,30 @@ function setTab(tab) {
   for (const b of $$(".tabs button")) b.classList.toggle("active", b.dataset.tab === tab);
   for (const p of $$(".pane")) p.hidden = p.id !== "pane-" + tab;
   renderSide();
+  showActiveTab();
   syncUrl();
 }
+
+// The tabs scroll sideways when they don't fit. Fade whichever edge has more
+// beyond it, and keep the active tab (and a bit of its neighbour) in sight.
+const tabsEl = $(".tabs");
+function fadeTabs() {
+  const { scrollLeft, clientWidth, scrollWidth } = tabsEl;
+  tabsEl.classList.toggle("more-left", scrollLeft > 1);
+  tabsEl.classList.toggle("more-right", scrollLeft + clientWidth < scrollWidth - 1);
+}
+function showActiveTab() {
+  const b = $("button.active", tabsEl);
+  const peek = 32; // px of the next tab to leave showing
+  if (b) {
+    const left = b.offsetLeft - peek, right = b.offsetLeft + b.offsetWidth + peek;
+    if (left < tabsEl.scrollLeft) tabsEl.scrollLeft = left;
+    else if (right > tabsEl.scrollLeft + tabsEl.clientWidth) tabsEl.scrollLeft = right - tabsEl.clientWidth;
+  }
+  fadeTabs();
+}
+tabsEl.addEventListener("scroll", fadeTabs, { passive: true });
+new ResizeObserver(showActiveTab).observe(tabsEl); // also when the closed panel opens
 $(".tabs").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tab]");
   if (b) setTab(b.dataset.tab);
@@ -1680,6 +1703,7 @@ function renderSide() {
   if (S.tab === "person") renderPerson();
   else if (S.tab === "relate") updateRelate();
   else if (S.tab === "outline") renderOutline();
+  else if (S.tab === "dates") renderDates();
   else if (S.tab === "views") renderConfigs();
   else if (S.tab === "yaml") renderYaml();
 }
@@ -1701,7 +1725,7 @@ function renderPartnership(pane) {
       <div class="kicker">${couple ? "Partnership" : r.partners.length ? "Single parent" : "Siblings"}</div>
       <h2>${esc(relLabel(r))}</h2>
       <div class="sub">${couple ? (r.current ? "Current" : "Former") + " · " : ""}${kids.length} child${kids.length === 1 ? "" : "ren"}${r.extra.speculative ? ` · <span class="spec-tag">guess</span>` : ""}</div>
-      ${r.extra.married || r.extra.marriagePlace ? `<div class="life">Married ${esc([fmtDate(r.extra.married), r.extra.marriagePlace].filter(Boolean).join(", "))}</div>` : ""}
+      ${r.extra.married || r.extra.marriagePlace ? `<div class="life">Married ${esc([formatDate(r.extra.married), r.extra.marriagePlace].filter(Boolean).join(", "))}</div>` : ""}
     </div>
     <div class="btn-row">
       <button data-act="center" title="Center the view on this family">Center</button>
@@ -1868,10 +1892,10 @@ function renderPerson() {
 
   let relHtml = "";
   if (S.focus && id !== S.focus) {
-    const d = describe(idx, S.focus, id);
+    const d = describe(idx, S.focus, id, name);
     const details = [...new Set(d.terms.map((t) => t.detail).filter(Boolean))];
     relHtml = `<div class="relation">
-      <div>${esc(sentence(f, S.focus, id, d))}</div>
+      <div>${esc(sentence(f, S.focus, id, d, name))}</div>
       ${details.length ? `<div class="detail">${esc(details.join(" · "))}</div>` : ""}
       ${d.path ? `<div class="detail"><button class="link" data-act="showpath">Show on tree</button> · <button class="link" data-act="relate">Open in Relationship</button></div>` : ""}
     </div>`;
@@ -1894,8 +1918,9 @@ function renderPerson() {
   }).join("");
 
   const life = lifeLine(p);
-  const nee = p.maidenName && !String(p.name ?? "").includes(p.maidenName) ? `née ${p.maidenName}` : "";
-  const full = p.fullName && String(p.fullName).trim() !== String(p.name ?? "").trim() ? String(p.fullName) : "";
+  const shown = namesOf(p);
+  const nee = p.maidenName && !shown.name.includes(p.maidenName) ? `née ${p.maidenName}` : "";
+  const full = p.fullName && String(p.fullName).trim() !== shown.name.trim() ? String(p.fullName) : "";
   const fieldRow = ([key, label, kind, hint]) => {
     const v = p[key] ?? "";
     if (kind === "gender") {
@@ -1917,7 +1942,7 @@ function renderPerson() {
     <div class="p-head">
       <h2>${esc(name(id))}</h2>
       ${full ? `<div class="full">${esc(full)}</div>` : ""}
-      ${p.secondaryName || nee ? `<div class="sub">${esc([p.secondaryName, nee].filter(Boolean).join(" · "))}</div>` : ""}
+      ${shown.secondary || nee ? `<div class="sub">${esc([shown.secondary, nee].filter(Boolean).join(" · "))}</div>` : ""}
       ${life ? `<div class="life">${esc(life)}</div>` : ""}
       ${burialHtml(p)}
     </div>
@@ -2181,7 +2206,7 @@ function ancestryFor(a, b) {
 /** Highlight how A and B are connected and make sure it's all on screen. */
 function showRelation(a, b, kind = S.relHighlight) {
   const anc = kind === "ancestors" ? ancestryFor(a, b) : null;
-  const d = anc ? null : describe(S.idx, a, b);
+  const d = anc ? null : describe(S.idx, a, b, name);
   if (!anc && !d.path) { toast("No connection between them"); return; }
   const ids = anc ? [...anc.ids] : d.path.map((p) => p.id);
   S.ancestry = anc;
@@ -2206,8 +2231,8 @@ function updateRelate() {
     return;
   }
   const f = S.family;
-  const ab = describe(S.idx, a, b);
-  const ba = describe(S.idx, b, a);
+  const ab = describe(S.idx, a, b, name);
+  const ba = describe(S.idx, b, a, name);
   const anc = ancestryFor(a, b);
   const kind = anc ? S.relHighlight : "path";
   const details = [...new Set(ab.terms.map((t) => t.detail).filter(Boolean))];
@@ -2223,9 +2248,9 @@ function updateRelate() {
     ? `<h3>Common ancestor${anc.common.length > 1 ? "s" : ""}</h3><dl class="kin"><dt></dt><dd>${anc.common.map((c) => chip(c)).join("")}</dd></dl>`
     : "";
   out.innerHTML = `
-    <div class="relation"><div><b>${esc(sentence(f, a, b, ab))}</b></div>
+    <div class="relation"><div><b>${esc(sentence(f, a, b, ab, name))}</b></div>
       ${details.length ? `<div class="detail">${esc(details.join(" · "))}</div>` : ""}</div>
-    ${a !== b ? `<div class="relation" style="border-left-color:var(--accent);background:var(--accent-soft)">${esc(sentence(f, b, a, ba))}</div>` : ""}
+    ${a !== b ? `<div class="relation" style="border-left-color:var(--accent);background:var(--accent-soft)">${esc(sentence(f, b, a, ba, name))}</div>` : ""}
     ${specHtml}
     ${anc && ab.path ? `<div class="hl-choice" role="radiogroup" aria-label="What to highlight">
         <span class="muted small">Highlight</span>
@@ -2466,6 +2491,52 @@ $("#yaml-copy").onclick = async () => {
 };
 
 // ---------------------------------------------------------------------------
+// Dates: upcoming birthdays and anniversaries (the rules are in dates.js)
+
+const nameLink = (id) => `<a href="#" class="date-name" data-go="${esc(id)}" title="${S.visible.has(id) ? "Select" : "Not in view — click to go there"}">${esc(name(id))}</a>`;
+const nameLinks = (ids) => ids.map(nameLink).join(" &amp; ");
+
+/** "turns 67", "turns about 31", "18 years", or just what it is when the year isn't known. */
+function occasion({ kind, years, approx }) {
+  if (!years) return kind;
+  const n = `${approx ? "about " : ""}${years}`;
+  return kind === "birthday" ? `turns ${n}` : `${n} year${years === 1 ? "" : "s"} married`;
+}
+
+function renderDates() {
+  const today = calendarDay(new Date());
+  const all = S.datesOf === "all";
+  for (const b of $$("#dates-of button")) b.setAttribute("aria-checked", String(b.dataset.of === S.datesOf));
+  const { events, incomplete, undated } = upcomingDates(S.family, today, all ? undefined : (ids) => ids.some((id) => S.visible.has(id)));
+
+  const isToday = ({ on }) => on.year === today.year && on.month === today.month && on.day === today.day;
+  const heading = (e) => (isToday(e) ? "Today" : `${MONTH_NAMES[e.on.month - 1]}${e.on.year === today.year ? "" : ` ${e.on.year}`}`);
+  const row = (e) => `<li><span class="date-day"${e.on.day ? "" : ` title="Day not known"`}>${e.on.day ?? "?"}</span>
+    <span class="date-who">${nameLinks(e.ids)}</span><span class="date-what">${occasion(e)}</span></li>`;
+  const sections = d3.groups(events, heading).map(([h, es]) => `<h3>${h}</h3><ul class="dates">${es.map(row).join("")}</ul>`);
+
+  const dayFormats = DATE_FORMATS.map((x) => x.example).filter((x) => parseDate(x).day);
+  const wasOpen = new Set($$("#dates-out details[open]").map((d) => d.dataset.gap)); // stay open across re-renders
+  const gap = (key, title, body) => `<details data-gap="${key}" ${wasOpen.has(key) ? "open" : ""}><summary>${title}</summary>${body}</details>`;
+  const gaps = [
+    incomplete.length ? gap("incomplete", `${incomplete.length} incomplete date${incomplete.length === 1 ? "" : "s"}`,
+      `<p class="small muted">No month is recorded, or the date isn’t in a format the viewer understands.${S.editable ? ` To list one, write it like ${dayFormats.map((x) => `<code>${esc(x)}</code>`).join(", ")}.` : ""}</p>
+      <ul class="dates">${incomplete.map((x) => `<li><span class="date-who">${nameLinks(x.ids)}</span><span class="date-what">${x.kind === "birthday" ? "born" : "married"} ${esc(x.value)}</span></li>`).join("")}</ul>`) : "",
+    undated.length ? gap("undated", `${undated.length} ${undated.length === 1 ? "person" : "people"} with no birth or death date`,
+      `<p class="date-undated">${undated.map(nameLink).join(", ")}</p>`) : "",
+  ].join("");
+  $("#dates-out").innerHTML = (sections.join("") || `<p class="none">No birthdays or anniversaries ${all ? "in this file" : "among the people shown"}.</p>`)
+    + (gaps && `<h3>Not listed</h3><div class="date-gaps">${gaps}</div>`);
+}
+
+$("#pane-dates").addEventListener("click", (e) => {
+  const of = e.target.closest("#dates-of button");
+  if (of) { S.datesOf = of.dataset.of; renderDates(); syncUrl(); return; }
+  const go = e.target.closest("[data-go]");
+  if (go) { e.preventDefault(); goTo(go.dataset.go); setTab("dates"); }
+});
+
+// ---------------------------------------------------------------------------
 // Views tab: switch between the file's configs (called views in the UI), and
 // edit them. Viewers (view-only) can switch and revert; editing needs edit mode.
 
@@ -2478,7 +2549,7 @@ const CONFIG_LISTS = [
 // What each field is called in the Views tab
 const CONFIG_LABELS = {
   origin: "origin", view: "view", degrees: "degrees", partnerSteps: "partner steps", siblingSteps: "sibling steps",
-  showYears: "years on boxes", showBadges: "badges", highlightLineage: "lineage highlight", unnamed: "people with no name",
+  showYears: "years on boxes", showBadges: "badges", highlightLineage: "lineage highlight", unnamed: "people with no name", englishFirst: "English names first",
 };
 const VIEW_NAMES = { family: "Family", ancestors: "Ancestors", descendants: "Descendants" };
 
@@ -2500,7 +2571,8 @@ function renderConfigs() {
   const v = M.viewToConfig(c);
   const isDefault = (x) => x === f.defaultConfig || (x == null && !f.defaultConfig);
   const tag = (t, title = "") => `<span class="cfg-tag" title="${esc(title)}">${t}</span>`;
-  const unset = Object.keys(CONFIG_LABELS).filter((k) => cfg[k] === undefined);
+  const english = M.englishFirstApplies(f) || cfg.englishFirst !== undefined;
+  const unset = Object.keys(CONFIG_LABELS).filter((k) => cfg[k] === undefined && (k !== "englishFirst" || english));
 
   const list = M.configNames(f).map((x) => `<button class="cfg-item${x === n ? " on" : ""}" data-cfg="${esc(x ?? "")}" aria-pressed="${x === n}">
       <span class="cfg-title">${esc(x ?? "Default")}${x != null && isDefault(x) ? tag("default") : ""}</span>
@@ -2541,6 +2613,7 @@ function renderConfigs() {
     ${row("Years on boxes", "showYears", chk("showYears"), v.showYears ? "Shown" : "Hidden")}
     ${row("Badges", "showBadges", chk("showBadges"), v.showBadges ? "Shown" : "Hidden")}
     ${row("Lineage highlight", "highlightLineage", chk("highlightLineage"), v.highlightLineage ? "On" : "Off")}
+    ${english ? row("English first", "englishFirst", chk("englishFirst"), v.englishFirst ? "On" : "Off") : ""}
     ${row("No name", "unnamed", `<select data-cfg-field="unnamed">${[["", "Default (identifier; “Name unknown” when view-only)"], ...M.UNNAMED.map((x) => [x, UNNAMED_LABELS[x]])]
       .map(([val, text]) => `<option value="${val}" ${(cfg.unnamed ?? "") === val ? "selected" : ""}>${esc(text)}</option>`).join("")}</select>`, UNNAMED_LABELS[v.unnamed])}
     ${unset.length ? `<p class="small muted" style="margin:2px 0 0">Using default values for ${unset.map((k) => CONFIG_LABELS[k]).join(", ")}.</p>` : ""}
@@ -2670,12 +2743,13 @@ window.addEventListener("resize", () => {});
   if (has(params.get("a"))) relPickA.set(params.get("a"));
   if (has(params.get("b"))) relPickB.set(params.get("b"));
   const tab = params.get("tab") === "configs" ? "views" : params.get("tab");
-  if (["person", "relate", "outline", "views", "yaml"].includes(tab)) S.tab = tab;
+  if (params.get("dates") === "all") S.datesOf = "all";
+  if (["person", "relate", "outline", "dates", "views", "yaml"].includes(tab)) S.tab = tab;
   S.booting = false;
   setTab(S.tab);
   refresh({ tidy: true });
   S.initialView = { fileName: S.fileName, configName: S.configName, focus: S.focus, mode: S.mode, degree: S.degree, selected: S.selected,
-    partnerCost: S.partnerCost, siblingCost: S.siblingCost, showDates: S.showDates, badges: S.badges, lineage: S.lineage, unnamed: S.unnamed, hiddenAnc: [...S.hiddenAnc], stopAt: [...S.stopAt] };
+    partnerCost: S.partnerCost, siblingCost: S.siblingCost, showDates: S.showDates, badges: S.badges, lineage: S.lineage, unnamed: S.unnamed, englishFirst: S.englishFirst, hiddenAnc: [...S.hiddenAnc], stopAt: [...S.stopAt] };
   if (S.tab === "relate" && relPickA.id && relPickB.id && S.path) render({ frame: "fit" });
   if (S.editable && draft?.yaml) {
     const ago = Math.round((Date.now() - draft.savedAt) / 60000);
