@@ -138,16 +138,15 @@ const IN_LAW = {
 };
 
 /**
- * Describe B relative to A.
+ * Describe B relative to A. `name` turns an identifier into the name to show.
  * @returns {{ terms: {term:string, detail?:string, kind:string}[], path: {id,kind}[]|null }}
  */
-export function describe(idx, a, b) {
+export function describe(idx, a, b, name = (id) => displayName(idx.family, id)) {
   const f = idx.family;
   const path = shortestPath(idx, a, b);
   if (a === b) return { terms: [{ term: "self", kind: "self" }], path };
   const cache = new Map();
   const terms = [];
-  const name = (id) => displayName(f, id);
 
   // Partners
   for (const p of idx.partners(a)) {
@@ -223,9 +222,9 @@ export function describe(idx, a, b) {
 }
 
 /** "the" vs bare possessive: “B is A’s first cousin.” */
-export function sentence(f, a, b, d) {
-  const nb = displayName(f, b);
-  const na = displayName(f, a);
+export function sentence(f, a, b, d, name = (id) => displayName(f, id)) {
+  const nb = name(b);
+  const na = name(a);
   if (!d.terms.length) return `${nb} and ${na} aren’t connected in this file.`;
   if (d.terms[0].kind === "self") return `That’s the same person.`;
   const parts = d.terms.map((t) => t.term);

@@ -83,6 +83,12 @@ starting view with the URL parameters under [Links](#links), e.g.
   motion.
 - **Find**: press <kbd>/</kbd> and type any part of a name, secondary name or
   identifier.
+- **English names first**: when someone's name is in another script and their
+  secondary name is in English (*王小明*, *Oscar Wang*), **Options → English
+  names first** swaps the two everywhere names are shown: boxes, panels,
+  search results, relationships and dates. It doesn't change the file, and is
+  only offered when it would make a difference. "English" here means the Latin
+  alphabet, so pinyin counts; a secondary name with digits (*1940–1973*) doesn't.
 - **Hide ancestors / Collapse here** (Details panel) tuck parts of the tree
   away *in this view only*. **Hide ancestors** hides a person's parents and
   everyone above, plus relatives only connected through them (aunts,
@@ -96,7 +102,7 @@ starting view with the URL parameters under [Links](#links), e.g.
   too, in view-only mode). A view sets the focus person,
   Family/Ancestors/Descendants and how many degrees, how many steps partners
   and siblings count as, whether boxes show years, badges and the lineage
-  highlight, whose hidden relatives are shown (`expand`), and who's left out
+  highlight, whether English names come first, whose hidden relatives are shown (`expand`), and who's left out
   (`skipVisit`; focusing on someone always shows them) or not expanded beyond
   (`skipExpansion`, a dashed **+N** badge). The toolbar, **Options → This
   view** and badges change what's shown without changing the file; once it
@@ -149,7 +155,11 @@ viewer shows and edits these:
 Dates are free text, so they can keep whatever precision the source has:
 `"1910-06-15"`, `"1832-08"`, `"1893"`, `"1883/1884"`, `"c. 1831"`,
 `"before 1935"`. Full dates are shown as “15 Jun 1910”. Quote them in YAML;
-if you don't, the viewer converts the date back into text when loading.
+if you don't, the viewer converts the date back into text when loading. If you
+know the day but not the year, write `"????-01-09"`, or `"c. 1992-04-18"` for a
+guess at the year. Every format the viewer understands is listed in
+`DATE_FORMATS` in [`js/dates.js`](js/dates.js); anything else is shown as
+written.
 
 Any other field is a **custom field**. It's shown under *Custom fields* in
 the Details or partnership panel, where you can edit its value, rename it,
@@ -177,6 +187,24 @@ The **Outline** tab shows the family as a nested checkbox list: each person,
 then their partnerships, then their children. Unchecking someone hides them
 and everyone listed under them; <kbd>⌥</kbd>-click toggles one person. The
 hidden set can be saved to the current view (**Save hidden to view**).
+
+## Dates
+
+The **Dates** tab lists birthdays and wedding anniversaries over the coming
+year, soonest first, for the people in the **Current view** or **Everyone**
+in the file. Click a name to go to that person. A date with a
+month but no day comes at the end of its month, marked **?**. **Not listed**,
+at the bottom, has the dates that can't be placed (only a year, say) and the
+people with no dates at all.
+
+- **Who's living**: anyone without a `died`, up to 105 years old. If someone
+  has died but you don't know when, `died: "unknown"` leaves them out.
+- **Anniversaries** are for current partnerships with a `married` date, where
+  everyone is presumed living.
+- 29 February is marked on 1 March in other years.
+
+These rules are constants at the top of [`js/dates.js`](js/dates.js). To
+support another date format, add a line to `DATE_FORMATS` there.
 
 ## Editing
 
@@ -264,8 +292,8 @@ left out for the default view), `focus` (empty when cleared), `mode`
 (`anc` or `desc`), `deg` (`1`–`6` or `all`), `sel` (empty for nobody
 selected; otherwise the focus person is selected), `rel` (a selected
 partnership, by its position in `relationships`), `tab` (`relate`,
-`outline`, `views`, `yaml`), `partner` / `sibling` (steps, when they differ from the
-view), `edit` (`1`/`0`, see Editing), `a`/`b` for the Relationship tab, and `panel=closed`
+`outline`, `dates`, `views`, `yaml`), `dates=all` (the Dates tab lists
+everyone), `partner` / `sibling` (steps, when they differ from the view), `edit` (`1`/`0`, see Editing), `a`/`b` for the Relationship tab, and `panel=closed`
 to start with the side panel closed (clicking someone opens it).
 The URL is updated in place with `history.replaceState`, so clicking around
 doesn't add browser history and Back leaves the page as usual. The link
@@ -318,10 +346,10 @@ few unavoidable crossings; focused views are usually clean.
 
 ## Tests
 
-The model, relationship naming and layout code have no DOM dependencies and
+The model, relationship naming, date and layout code have no DOM dependencies and
 are covered by Node's built-in test runner:
 
 ```sh
 # from the repository root
-node --test web/tests/
+node --test web/tests/*.test.mjs
 ```

@@ -77,6 +77,7 @@
             <label><input type="checkbox" id="opt-dates" checked /> <span>Years on boxes</span></label>
             <label><input type="checkbox" id="opt-badges" checked /> <span>Badges for hidden relatives</span></label>
             <label><input type="checkbox" id="opt-lineage" checked /> <span>Highlight selected person’s lineage</span></label>
+            <label title="For people whose name is in another script, such as Chinese, show their secondary name first if it’s in English" hidden><input type="checkbox" id="opt-english" /> <span>English names first</span></label>
             <label class="menu-select" title="What the box of someone with no name recorded says">
               <span>People with no name show</span>
               <select id="opt-unnamed">
@@ -135,6 +136,7 @@
         <button role="tab" data-tab="person" class="active">Details</button>
         <button role="tab" data-tab="relate">Relationship</button>
         <button role="tab" data-tab="outline">Outline</button>
+        <button role="tab" data-tab="dates" title="Upcoming birthdays and anniversaries">Dates</button>
         <button role="tab" data-tab="views" title="Saved views of the tree">Views</button>
         <button role="tab" data-tab="yaml">YAML</button>
       </nav>
@@ -155,6 +157,12 @@
         <div id="ol-status" class="small muted"></div>
         <p class="small muted">Unchecking someone hides them and everyone listed under them. ⌥-click to toggle just one person.</p>
         <div id="outline"></div>
+      </div>
+      <div class="pane" id="pane-dates" hidden>
+        <div class="seg" id="dates-of" role="radiogroup" aria-label="Whose dates to list">
+          <button role="radio" data-of="shown" title="People in the current view of the tree">Current view</button><button role="radio" data-of="all" title="Everyone in the file">Everyone</button>
+        </div>
+        <div id="dates-out"></div>
       </div>
       <div class="pane" id="pane-views" hidden></div>
       <div class="pane" id="pane-yaml" hidden>
