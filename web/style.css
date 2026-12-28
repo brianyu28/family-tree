@@ -171,7 +171,9 @@ main { flex: 1; display: flex; min-height: 0; }
   display: flex; flex-direction: column; min-height: 0;
 }
 body.side-closed #side { display: none; }
-.tabs { display: flex; border-bottom: 1px solid var(--hair); padding: 0 6px; gap: 0; flex: none; overflow-x: auto; scrollbar-width: none; position: relative; }
+.side-head { display: flex; flex: none; border-bottom: 1px solid var(--hair); }
+#side-close { display: none; } /* phones only, below */
+.tabs { display: flex; padding: 0 6px; gap: 0; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; position: relative; }
 .tabs::-webkit-scrollbar { display: none; }
 /* More tabs beyond an edge: fade it out (classes set in app.js) */
 .tabs.more-left { --fade-left: 28px; }
@@ -210,6 +212,7 @@ body.side-closed #side { display: none; }
   .seg button { min-width: 26px; padding: 3px 6px; }
   main { flex-direction: column; }
   #side { width: auto; height: 48vh; border-left: 0; border-top: 1px solid var(--hair); }
+  #side-close { display: flex; align-items: center; justify-content: center; flex: none; width: 44px; border: 0; border-radius: 0; background: none; color: var(--muted); }
   .actions { margin-left: 0; }
 }
 

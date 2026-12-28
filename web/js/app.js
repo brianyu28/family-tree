@@ -1569,8 +1569,9 @@ document.addEventListener("pointerdown", (e) => { if (menu.open && !menu.contain
 menu.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenu(); menu.querySelector("summary").focus(); } });
 $("#side-btn").onclick = () => {
   if (document.body.classList.contains("side-closed")) openSide();
-  else { document.body.classList.add("side-closed"); syncUrl(); renderPeek(); }
+  else closeSide();
 };
+$("#side-close").onclick = closeSide;
 $("#peek").onclick = openSide;
 $("#reset-btn").onclick = () => { closeMenu(); resetView(); };
 $("#unexported-btn").onclick = () => exportYaml();
@@ -1696,6 +1697,12 @@ function openSide() {
   syncUrl();
   renderPeek();
   if (S.selected) requestAnimationFrame(() => centerOn(S.selected)); // the tree area just shrank
+}
+
+function closeSide() {
+  document.body.classList.add("side-closed");
+  syncUrl();
+  renderPeek();
 }
 
 function renderSide() {

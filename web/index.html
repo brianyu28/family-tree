@@ -132,14 +132,17 @@
     </section>
 
     <aside id="side">
-      <nav class="tabs" role="tablist">
-        <button role="tab" data-tab="person" class="active">Details</button>
-        <button role="tab" data-tab="relate">Relationship</button>
-        <button role="tab" data-tab="outline">Outline</button>
-        <button role="tab" data-tab="dates" title="Upcoming birthdays and anniversaries">Dates</button>
-        <button role="tab" data-tab="views" title="Saved views of the tree">Views</button>
-        <button role="tab" data-tab="yaml">YAML</button>
-      </nav>
+      <div class="side-head">
+        <nav class="tabs" role="tablist">
+          <button role="tab" data-tab="person" class="active">Details</button>
+          <button role="tab" data-tab="relate">Relationship</button>
+          <button role="tab" data-tab="outline">Outline</button>
+          <button role="tab" data-tab="dates" title="Upcoming birthdays and anniversaries">Dates</button>
+          <button role="tab" data-tab="views" title="Saved views of the tree">Views</button>
+          <button role="tab" data-tab="yaml">YAML</button>
+        </nav>
+        <button id="side-close" type="button" title="Close panel" aria-label="Close panel"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+      </div>
       <div class="pane" id="pane-person"></div>
       <div class="pane" id="pane-relate" hidden>
         <p class="muted small">With this tab open, click a box to set <b>B</b>; shift-click to set <b>A</b>.</p>

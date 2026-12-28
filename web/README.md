@@ -75,7 +75,8 @@ starting view with the URL parameters under [Links](#links), e.g.
   buttons, legend and keyboard hints are hidden. Phones are **view-only** by
   default (see Editing). Tapping someone selects
   them and shows a one-line summary (name, years, relationship to the focus
-  person) at the bottom; tap it, or **☰**, for their full details.
+  person) at the bottom; tap it, or **☰**, for their full details, and
+  **✕** beside the tabs to close them again.
 - **Zoom**: scroll or pinch, or use the zoom bar in the bottom-right corner
   (**−**, slider, **+**, **Fit**).
 - **Animation**: view changes animate; turn this off under **Options**
