@@ -500,3 +500,12 @@ body.readonly #export-btn, body.readonly .tabs button[data-tab="yaml"], body.rea
 
 /* "Map" link next to a burial place (not .link, which is the SVG line class) */
 a.map-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+/* iOS zooms the page in when a field with text under 16px gets focus, and
+   doesn't zoom back out, which pushes the bottom bars off the screen. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea {
+    font-size: 16px !important;
+    line-height: 1.225; /* same height as the 14px buttons beside them */
+  }
+}
