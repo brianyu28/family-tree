@@ -12,7 +12,7 @@ wheels/
 # Family tree
 family.yaml
 *.png
-!examples/example.png
+!screenshot.png
 
 # Other
 .DS_Store

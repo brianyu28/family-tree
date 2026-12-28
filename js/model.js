@@ -1,5 +1,5 @@
 // Family data model: normalisation from parsed YAML, indexing, mutation and
-// serialisation back to the same YAML shape the Python generator reads.
+// serialisation back to the same YAML shape.
 //
 // Everything here is pure (no DOM, no d3) so it can be unit-tested in Node.
 
@@ -14,8 +14,7 @@
 
 /**
  * Person fields the viewer understands, in the order they're written out.
- * Only `name` and `secondaryName` are read by the PNG generator; the rest are
- * optional extras it ignores. Any other key is kept as a custom field.
+ * All are optional. Any other key is kept as a custom field.
  */
 export const PERSON_FIELDS = ["name", "fullName", "secondaryName", "previousName", "maidenName", "gender", "born", "birthPlace", "died", "deathPlace", "burialPlace", "burialPlot", "notes"];
 /** Optional relationship fields (stored in `extra`), written after `current`. */
@@ -333,7 +332,7 @@ function configToPlain(c) {
   return Object.assign(o, structuredClone(c.extra));
 }
 
-/** Plain object in the exact key order the Python tool's example uses. */
+/** Plain object with keys in the order the examples use. */
 export function toPlain(f) {
   const people = {};
   for (const [id, p] of f.people) {

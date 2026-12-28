@@ -1,5 +1,5 @@
 // Unit tests for the web viewer's pure modules. No dependencies:
-//   node --test web/tests/*.test.mjs
+//   node --test tests/*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as M from "../js/model.js";

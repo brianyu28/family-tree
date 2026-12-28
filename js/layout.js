@@ -1,10 +1,10 @@
-// Family-tree layout, in the visual style of the Python renderer:
+// Family-tree layout:
 // partners side by side joined by a horizontal line, children hanging off a
 // bus routed beneath the partner line, one row per generation.
 //
 // Steps
-//  1. Generations: BFS from the focus person (partners same gen, children +1),
-//     exactly as src/graph.py does. Each connected component is laid out
+//  1. Generations: BFS from the focus person (partners same gen, children +1).
+//     Each connected component is laid out
 //     separately and the components are placed side by side.
 //  2. Blocks: people joined by partnerships in the same generation form a
 //     rigid block (the hub in the middle, partners alternating either side).

@@ -77,7 +77,7 @@ const namesOf = (p) => M.personNames(p, S.englishFirst);
 const UNNAMED_LABELS = { identifier: "Identifier", unknown: "“Name unknown”", blank: "Empty box" };
 
 // ---------------------------------------------------------------------------
-// Optional person fields (see web/README.md). Dates are free text that keep
+// Optional person fields (see README.md). Dates are free text that keep
 // their precision; DATE_FORMATS in dates.js lists the ones that are understood.
 
 // Shown right under Name in the editor rather than with the other optional fields.
@@ -1082,9 +1082,9 @@ async function loadUrl(url, label) {
     const res = await fetch(url);
     if (!res.ok) throw new Error(res.status + " " + res.statusText);
     if (loadText(await res.text(), label ?? url.split("/").pop())) {
-      S.fileParam = url.startsWith("../examples/") ? url.slice("../examples/".length) : url;
+      S.fileParam = url.startsWith("examples/") ? url.slice("examples/".length) : url;
       syncUrl();
-      if (url.startsWith("../examples/")) saveReady = setupSave(S.fileName);
+      if (url.startsWith("examples/")) saveReady = setupSave(S.fileName);
     }
   } catch (err) {
     toast("Couldn’t load " + url);
@@ -1098,7 +1098,7 @@ async function discoverExamples() {
   // A list file, examples/index.json, works on any static host. Entries are file
   // names, or {"file": "a.yaml", "title": "Shown instead of the file name"}.
   try {
-    const res = await fetch("../examples/index.json");
+    const res = await fetch("examples/index.json");
     if (res.ok) {
       const list = await res.json();
       if (Array.isArray(list)) {
@@ -1115,10 +1115,10 @@ async function discoverExamples() {
       }
     }
   } catch { /* no list file */ }
-  // Otherwise read the server's directory listing (python web/serve.py provides one).
+  // Otherwise read the server's directory listing (python serve.py provides one).
   if (!files.length) {
     try {
-      const res = await fetch("../examples/");
+      const res = await fetch("examples/");
       if (res.ok) {
         const html = await res.text();
         files = [...html.matchAll(/href="([^"?#]+\.ya?ml)"/gi)].map((m) => decodeURIComponent(m[1].split("/").pop()));
@@ -1706,7 +1706,7 @@ $("#new-btn").onclick = () => {
   setTimeout(() => $("#f-name")?.select(), 50);
 };
 $("#file-select").onchange = (e) => {
-  if (e.target.value) loadUrl("../examples/" + e.target.value, e.target.value);
+  if (e.target.value) loadUrl("examples/" + e.target.value, e.target.value);
 };
 
 // Drag & drop
@@ -2887,7 +2887,7 @@ window.addEventListener("resize", () => {});
   // A browser that cached an older model.js alongside this app.js would crash
   // part-way through loading; say what's wrong instead.
   if (!M.PERSON_FIELDS || !M.RELATIONSHIP_FIELDS) {
-    showBanner(`<span>The browser loaded an out-of-date copy of the viewer. Reload the page without the cache (Safari: ⌥⌘R; Chrome: ⇧⌘R). Serving with <code>python web/serve.py</code> prevents this.</span>`, [["Reload", () => location.reload()]]);
+    showBanner(`<span>The browser loaded an out-of-date copy of the viewer. Reload the page without the cache (Safari: ⌥⌘R; Chrome: ⇧⌘R). Serving with <code>python serve.py</code> prevents this.</span>`, [["Reload", () => location.reload()]]);
     return;
   }
   const files = await discoverExamples();
@@ -2906,7 +2906,7 @@ window.addEventListener("resize", () => {});
     document.body.classList.toggle("readonly", !S.editable);
     document.body.classList.toggle("no-yaml", !S.yamlTab);
   }
-  await loadUrl(first.includes("/") ? first : "../examples/" + first, first.split("/").pop());
+  await loadUrl(first.includes("/") ? first : "examples/" + first, first.split("/").pop());
   // Restore the view described by the URL (see syncUrl)
   const has = (id) => id && S.family.people.has(id);
   if (S.family.configs.has(params.get("config"))) applyConfigView(params.get("config"));
