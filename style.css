@@ -276,7 +276,8 @@ body.side-closed #side { display: none; }
 .node .name { fill: var(--ink); font-family: var(--font); font-weight: 500; text-anchor: middle; }
 .node .sub { fill: var(--muted); font-family: var(--font); text-anchor: middle; }
 .node .yrs { fill: var(--muted); font: 10.5px var(--font); text-anchor: middle; font-variant-numeric: tabular-nums; }
-.node.focus .box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 3; }
+.node.focus .box { fill: color-mix(in srgb, var(--accent) 25%, var(--box)); stroke: var(--accent); stroke-width: 3; }
+.node.focus.lineage .box { stroke: var(--select); } /* on the selected person's lineage: orange outline, focus keeps its fill */
 .node.selected .ring { stroke: var(--select); stroke-width: 2.5; fill: none; }
 .node .ring { fill: none; stroke: none; }
 .node.on-path .box { stroke: var(--select); stroke-width: 3; }
