@@ -72,8 +72,8 @@ starting view with the URL parameters under [Links](#links), e.g.
   Changing the focus or loading a file always gives a tidy layout.
 - **Small screens**: on screens 820px wide or less (phones), the side panel
   starts closed so the tree gets the whole screen, and the file and editing
-  buttons, legend and keyboard hints are hidden. Phones are **view-only** by
-  default (see Editing). Tapping someone selects
+  buttons, legend and keyboard hints are hidden. Phones open
+  **view-only** (see Editing). Tapping someone selects
   them and shows a one-line summary (name, years, relationship to the focus
   person) at the bottom; tap it, or **☰**, for their full details, and
   **✕** beside the tabs to close them again.
@@ -229,11 +229,17 @@ or reloading the tab asks for confirmation. This compares the tree itself, so
 undoing back to the original clears it. Mobile browsers mostly skip the close
 prompt; the bar still shows.
 
-**View-only**: on phones (≤ 820px) editing is off by default, because edits
-made there are hard to get off the device. The editing fields, add/delete
-buttons, YAML tab, file buttons and undo/redo are hidden. Add `edit=1` to the
-URL to edit anyway, or `edit=0` to make a larger screen view-only, e.g. for a
-read-only family site. **Options → Export YAML**
+**On phones** (≤ 820px) the viewer opens view-only. If the host can save this
+person's edits (see *Saving to the host* below), the panel has an **Edit**
+button; **Done** goes back to viewing. While editing, undo and redo are beside
+it, and each change shows a message with **Undo**. Elsewhere phones stay
+view-only, because edits made there are hard to get off the device. The YAML
+tab and file buttons stay hidden.
+
+**View-only** hides the editing fields, add/delete buttons, YAML tab, file
+buttons and undo/redo. Add `edit=1` to the URL to edit on any phone, YAML tab
+included, or `edit=0` to make any screen view-only, e.g. for a read-only family
+site. **Options → Export YAML**
 downloads the file in the same layout as the examples, keeping any extra
 fields, ready for [`main.py`](../README.md#usage). While there are unsaved
 edits, **Options** shows a dot. The **YAML** tab shows the live source and lets

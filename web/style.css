@@ -512,3 +512,26 @@ a.map-link { color: var(--accent); text-decoration: underline; text-underline-of
     line-height: 1.225; /* same height as the 14px buttons beside them */
   }
 }
+
+body:not(.full-edit) .tabs button[data-tab="yaml"] { display: none; }
+
+/* Phones: Edit / Done, undo and redo above the panel's contents */
+#edit-bar { display: flex; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--hair); flex: none; }
+#edit-btn { flex: 1; padding: 7px 12px; }
+#edit-undo, #edit-redo { display: inline-flex; align-items: center; justify-content: center; width: 44px; }
+#toast.show.has-undo { pointer-events: auto; display: flex; align-items: center; gap: 12px; padding: 4px 4px 4px 12px; }
+#toast button { border: 0; background: none; color: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 2px; padding: 8px 10px; }
+
+@media (max-width: 820px) {
+  /* Above the summary line, and as wide as the message needs */
+  #toast { bottom: 96px; z-index: 4; width: max-content; max-width: calc(100% - 20px); }
+  body:not(.side-closed) #toast { bottom: 52px; }
+  /* Messages take the full width, with their buttons on a row below the text */
+  #banner, #unexported { left: 10px; right: 10px; transform: none; translate: none; max-width: none; flex-wrap: wrap; justify-content: flex-end; }
+  #banner { z-index: 5; }
+  #banner > span, #banner .submit-note, #unexported-text { flex: 1 1 100%; }
+  #banner .submit-note input { width: 100%; }
+}
+@media (pointer: coarse) {
+  .xbtn { min-width: 40px; min-height: 36px; }
+}

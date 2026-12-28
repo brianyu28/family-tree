@@ -52,7 +52,9 @@ const S = {
   layout: null,
   prevPos: new Map(),
   dirty: false,
-  editable: true, // false = view-only (default on phones; ?edit=0/1 overrides)
+  editable: true, // editing now; false = view-only
+  fullEdit: true, // the page opened for editing (a computer, or ?edit=1): identifiers and the YAML tab too
+  canEdit: false, // phones: the panel has an Edit button (see setupSave)
   baseline: null, // YAML as loaded or last exported, for "unexported changes"
   addMode: null,
   collapsed: new Set(),
@@ -63,7 +65,7 @@ S.idx = M.buildIndex(S.family);
 
 /** The config the view is based on, and the same with every field filled in (see M.resolveConfig). */
 const activeConfig = () => M.getConfig(S.family, S.configName);
-const resolvedConfig = () => M.resolveConfig(S.family, activeConfig(), { editable: S.editable });
+const resolvedConfig = () => M.resolveConfig(S.family, activeConfig(), { editable: S.fullEdit });
 const configLabel = (n = S.configName) => n ?? "default";
 
 // People with no name recorded: their identifier if the view shows identifiers
@@ -766,7 +768,7 @@ function viewConfigFields(base) {
   const union = (list, more) => (more.size ? [...new Set([...(list ?? []), ...more])] : list);
   const fields = M.viewToConfig(S);
   // Left unset, editors and viewers each get their own default
-  if (base.unnamed === undefined && S.unnamed === M.CONFIG_FIELDS.unnamed.fallback(S.family, { editable: S.editable })) fields.unnamed = null;
+  if (base.unnamed === undefined && S.unnamed === M.CONFIG_FIELDS.unnamed.fallback(S.family, { editable: S.fullEdit })) fields.unnamed = null;
   if (base.englishFirst === undefined && !S.englishFirst) fields.englishFirst = null;
   return {
     ...fields,
@@ -807,6 +809,7 @@ function ensureFocus() {
 }
 
 function select(id, { center = false } = {}) {
+  commitField();
   S.selected = id;
   S.selRel = null;
   S.addMode = null;
@@ -816,6 +819,7 @@ function select(id, { center = false } = {}) {
 }
 
 function goTo(id) {
+  commitField();
   if (!S.visible.has(id)) {
     if (S.hidden.has(id)) S.hidden.delete(id);
     S.extra.add(id);
@@ -910,6 +914,7 @@ function clearPath() {
 
 /** Tap a line: select that partnership (or single-parent family). */
 function selectRel(ri) {
+  commitField();
   const r = S.family.relationships[ri];
   if (!r) return;
   S.selRel = r;
@@ -929,12 +934,32 @@ function relTitle(ri) {
   return r ? `${relLabel(r)}${r.partners.length > 1 && r.current === false ? " (former)" : ""}${r.extra.speculative ? " (speculative)" : ""} — click to select` : "";
 }
 
+/** On phones, a message about an edit made just now gets an Undo button (there's no ⌘Z). */
 function toast(msg) {
   const t = $("#toast");
-  t.textContent = msg;
+  const undoable = S.canEdit && justEdited;
+  t.textContent = undoable ? msg.replace(/ \(⌘Z to undo\)$/, "") : msg;
+  if (undoable) {
+    const b = document.createElement("button");
+    b.textContent = "Undo";
+    b.onclick = () => { hideToast(); undo(); };
+    t.append(b);
+  }
+  t.classList.toggle("has-undo", undoable);
   t.classList.add("show");
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => t.classList.remove("show"), 2200);
+  toast.t = setTimeout(hideToast, undoable ? 6000 : 2200);
+}
+function hideToast() {
+  clearTimeout(toast.t);
+  $("#toast").classList.remove("show", "has-undo");
+}
+let justEdited = false; // true until the current event is done, for toast()
+function noteEdit() {
+  if (!S.canEdit) return;
+  justEdited = true;
+  setTimeout(() => { justEdited = false; });
+  toast("Changed"); // callers with something better to say replace it straight away
 }
 
 /** Markup only shown when editing is allowed. */
@@ -956,6 +981,7 @@ function mutate(fn, { reveal = [], reapply = false } = {}) {
     applyConfigView(S.configName);
     refresh({ frame: "fit", tidy: true });
   } else refresh();
+  noteEdit();
   return result;
 }
 
@@ -987,8 +1013,10 @@ function restoreSnap(s) {
   S.expanded = new Map();
 }
 
+const mayUndo = () => S.editable || S.canEdit;
 function undo() {
-  if (!S.editable || !S.history.length) return;
+  commitField();
+  if (!mayUndo() || !S.history.length) return;
   S.future.push(snap());
   restoreSnap(S.history.pop());
   afterFamilyChange();
@@ -997,7 +1025,8 @@ function undo() {
   toast("Undone");
 }
 function redo() {
-  if (!S.editable || !S.future.length) return;
+  commitField();
+  if (!mayUndo() || !S.future.length) return;
   S.history.push(snap());
   restoreSnap(S.future.pop());
   afterFamilyChange();
@@ -1035,7 +1064,8 @@ function loadText(text, fileName, { fromDraft = false } = {}) {
   applyConfigView(family.defaultConfig);
   S.prevPos = new Map();
   S.layout = null; // a new file starts from a tidy layout
-  if (!fromDraft) localStorageSafe.remove(DRAFT_KEY);
+  // While booting, a stored draft stays until its Restore/Discard question is answered.
+  if (!fromDraft && !S.booting) { localStorageSafe.remove(DRAFT_KEY); settleDraft(); }
   if (!fromDraft || S.baseline == null) S.baseline = currentYaml();
   updateUnexported();
   refresh();
@@ -1052,7 +1082,7 @@ async function loadUrl(url, label) {
     if (loadText(await res.text(), label ?? url.split("/").pop())) {
       S.fileParam = url.startsWith("../examples/") ? url.slice("../examples/".length) : url;
       syncUrl();
-      if (url.startsWith("../examples/")) await setupSave(S.fileName);
+      if (url.startsWith("../examples/")) saveReady = setupSave(S.fileName);
     }
   } catch (err) {
     toast("Couldn’t load " + url);
@@ -1120,18 +1150,22 @@ const fileTitle = () => fileTitles.get(S.fileName) ?? S.fileName;
 const fileSaves = new Map();
 /** The open file's save address, once the host has said this person may submit. */
 let saveTo = null; // { file, url, base, busy }
+let saveReady = null; // settles once the host has answered for the opened file
+let askEdit = false; // phones: offer editing if the host takes this person's edits
 
 async function setupSave(file, base) {
   saveTo = null;
   updateSubmitUi();
   const s = fileSaves.get(file);
-  if (!s || !S.editable) return;
+  if (!s || !(S.editable || S.canEdit || askEdit || pendingDraft)) return;
   try {
     const u = new URL(s.url);
     u.searchParams.set("file", file);
     const res = await fetch(u, { credentials: "same-origin", headers: { Accept: "application/json" } });
     const ok = res.ok && (await res.json())?.submit === true;
     if (ok && S.fileName === file) saveTo = { file, url: s.url, base: base ?? s.base, busy: false };
+    if (saveTo && askEdit) { S.canEdit = true; renderEditBar(); }
+    if (saveTo && S.dirty) saveDraft(); // edited before the answer came: record the base too
   } catch { /* the host can't take edits now: Export still works */ }
   updateSubmitUi();
 }
@@ -1147,6 +1181,7 @@ function updateSubmitUi() {
 }
 
 function openSubmit() {
+  commitField();
   closeMenu();
   if (!saveTo || saveTo.busy) return;
   if (!hasUnexported() && !S.dirty) { toast("No changes to submit"); return; }
@@ -1323,7 +1358,7 @@ async function exportPng() {
 
 /** True if exporting now would produce something different from what was loaded or last exported. */
 function hasUnexported() {
-  return S.editable && S.family && S.baseline != null && currentYaml() !== S.baseline;
+  return (S.editable || S.canEdit) && S.family && S.baseline != null && currentYaml() !== S.baseline;
 }
 function updateUnexported() {
   const on = hasUnexported();
@@ -1342,6 +1377,33 @@ const localStorageSafe = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } },
   remove(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
+/** Edits from an earlier visit, waiting for Restore or Discard. Editing is off meanwhile, so new edits can't replace them. */
+let pendingDraft = null;
+function settleDraft() {
+  if (!pendingDraft) return;
+  pendingDraft = null;
+  hideBanner();
+  if (S.fullEdit) setEditing(true);
+}
+function askDraft(draft) {
+  pendingDraft = draft;
+  setEditing(false);
+  const ago = Math.round((Date.now() - draft.savedAt) / 60000);
+  showBanner(`<span>Unsaved edits to <b>${esc(fileTitles.get(draft.fileName) ?? draft.fileName)}</b> from ${ago < 1 ? "just now" : ago < 120 ? ago + " min ago" : Math.round(ago / 60) + " h ago"}.</span>`, [
+    ["Restore", () => {
+      settleDraft();
+      if (!loadText(draft.yaml, draft.fileName, { fromDraft: true })) return;
+      if (draft.base) setupSave(draft.fileName, draft.base);
+      resetView(); // the view the page opened with, not the file's default
+      toast("Edits restored");
+    }, "primary"],
+    ["Discard", () => { settleDraft(); localStorageSafe.remove(DRAFT_KEY); }],
+  ]);
+}
+// Phones drop background tabs: keep what's typed in a field that hasn't been left yet.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") commitField(); });
+window.addEventListener("pagehide", () => commitField());
+
 function saveDraft() {
   // `base`: the host's version the edits started from, so a restored draft can't overwrite newer changes
   localStorageSafe.set(DRAFT_KEY, { fileName: S.fileName, yaml: currentYaml(), savedAt: Date.now(), base: saveTo?.file === S.fileName ? saveTo.base : undefined });
@@ -1641,7 +1703,7 @@ window.addEventListener("keydown", (e) => {
 // Side panel
 
 function setTab(tab) {
-  if (!S.editable && tab === "yaml") tab = "person";
+  if (!(S.editable && S.fullEdit) && tab === "yaml") tab = "person";
   S.tab = tab;
   for (const b of $$(".tabs button")) b.classList.toggle("active", b.dataset.tab === tab);
   for (const p of $$(".pane")) p.hidden = p.id !== "pane-" + tab;
@@ -1700,13 +1762,82 @@ function openSide() {
 }
 
 function closeSide() {
+  commitField();
   document.body.classList.add("side-closed");
   syncUrl();
   renderPeek();
 }
 
+/** Turn editing on or off: the Edit / Done button on phones, or while a draft waits for an answer. */
+function setEditing(on) {
+  commitField();
+  S.editable = on;
+  document.body.classList.toggle("readonly", !on);
+  if (!on) { S.addMode = null; S.unexportedDismissed = false; }
+  setTab(S.tab);
+  updateUnexported();
+}
+$("#edit-btn").onclick = () => {
+  if (pendingDraft) { toast("Restore or discard your earlier edits first"); return; }
+  setEditing(!S.editable);
+  // The fields are below the summary: bring them into view
+  if (S.editable && S.tab === "person") $("#edit-fields")?.scrollIntoView({ block: "start" });
+};
+$("#edit-undo").onclick = () => undo();
+$("#edit-redo").onclick = () => redo();
+function renderEditBar() {
+  $("#edit-bar").hidden = !S.canEdit || !(S.editable || S.tab === "person" || S.tab === "views");
+  $("#edit-btn").textContent = S.editable ? "Done" : "Edit";
+  $("#edit-btn").classList.toggle("primary", S.editable);
+  for (const [q, list] of [["#edit-undo", S.history], ["#edit-redo", S.future]]) {
+    $(q).hidden = !S.editable;
+    $(q).disabled = !list?.length;
+  }
+}
+
+// Leaving a text field saves it, which redraws the panel. Doing that at once would
+// remove whatever was tapped (or tabbed to) to leave the field, losing the tap. So
+// after a text field changes, the redraw waits until the tap is over, and until no
+// field or add form is in use.
+const TEXT_FIELD = "input:not([type=checkbox], [type=radio]), textarea";
+const sideEl = $("#side");
+let fieldChanging = false, pressing = false, sideWaiting = false;
+sideEl.addEventListener("change", (e) => { fieldChanging = e.target.matches(TEXT_FIELD); }, true);
+sideEl.addEventListener("change", () => { fieldChanging = false; });
+sideEl.addEventListener("mousedown", () => { pressing = true; }, true);
+window.addEventListener("mouseup", () => setTimeout(() => { pressing = false; drawWaitingSide(); }, 50), true);
+sideEl.addEventListener("focusout", () => setTimeout(drawWaitingSide));
+function drawWaitingSide() {
+  if (!sideWaiting || pressing) return;
+  if (sideEl.contains(document.activeElement) && document.activeElement.matches(TEXT_FIELD)) return;
+  if ($("#add-slot")?.firstElementChild) return;
+  renderSide();
+}
+/** Save what's typed in the panel's current field, as leaving it would. */
+function commitField() {
+  const el = document.activeElement;
+  if (el && sideEl.contains(el) && el.matches(TEXT_FIELD)) el.blur();
+}
+
+/** Stop phones "correcting" names, places and dates as they're typed. */
+function plainTyping(root) {
+  for (const el of $$("input:not([type=checkbox], [type=radio])", root)) {
+    el.setAttribute("autocorrect", "off");
+    el.spellcheck = false;
+    const exact = el.matches("#f-id, .cf-key, .cf-new-key, [data-field=born], [data-field=died], [data-rfield=married]");
+    el.setAttribute("autocapitalize", exact ? "none" : "words");
+  }
+}
+
 function renderSide() {
   renderPeek();
+  renderEditBar();
+  if (fieldChanging) { sideWaiting = true; setTimeout(drawWaitingSide); return; }
+  sideWaiting = false;
+  drawTab();
+  if (S.editable) plainTyping(sideEl);
+}
+function drawTab() {
   if (S.tab === "person") renderPerson();
   else if (S.tab === "relate") updateRelate();
   else if (S.tab === "outline") renderOutline();
@@ -1780,7 +1911,7 @@ function renderPartnership(pane) {
       const ns = S.layout.nodes.filter((n) => ids.includes(n.id));
       if (ns.length) centerOn(ns.reduce((best, n) => (Math.abs(n.x - avgX(ns)) < Math.abs(best.x - avgX(ns)) ? n : best)).id);
     } else if (act === "focus") setFocus(btn.dataset.who);
-    else if (act === "unlink") mutate((fam) => M.removeFromRel(fam, fam.relationships.indexOf(r), btn.dataset.who));
+    else if (act === "unlink") { mutate((fam) => M.removeFromRel(fam, fam.relationships.indexOf(r), btn.dataset.who)); toast(`Removed ${name(btn.dataset.who)} from this family (⌘Z to undo)`); }
     else if (act === "addrel") renderRelAddForm(btn.dataset.mode);
     else if (act === "delete") {
       if (!btn.classList.contains("armed")) {
@@ -1812,6 +1943,7 @@ function customFieldChange(t, getObj, builtin) {
   const obj = getObj();
   const problem = badFieldName(newKey, obj, builtin);
   if (problem) { err.textContent = problem; err.hidden = false; t.value = oldKey; return; }
+  fieldChanging = false; // redraw now: the rows still name the old field
   mutate(() => applyCustomField(getObj(), "rename", oldKey, null, newKey));
 }
 
@@ -1877,6 +2009,7 @@ function renderRelAddForm(mode) {
     flash(target);
     toast(`Added ${name(target)}`);
   };
+  plainTyping(form);
   form.nm.focus();
 }
 
@@ -1971,7 +2104,7 @@ function renderPerson() {
       <dt>Children</dt><dd>${chips(idx.children(id))}</dd>
     </dl>
 
-    ${ED(`<h3>Edit</h3>
+    ${ED(`<h3 id="edit-fields">Edit</h3>
     <label class="field"><span>Name</span><input id="f-name" value="${esc(p.name ?? "")}" placeholder="${esc(id)}" /></label>
     ${fieldRow(FULL_NAME_UI)}
     <label class="field"><span>Secondary</span><input id="f-sec" value="${esc(p.secondaryName ?? "")}" placeholder="e.g. 1926–2022, 李小龍" /></label>
@@ -2049,8 +2182,8 @@ function bindPersonPane(pane) {
     else if (act === "origin") { mutate((f) => { M.getConfig(f, S.configName).origin = id; }); toast(`The ${configLabel()} view now starts from ${name(id)}`); }
     else if (act === "showpath") { showRelation(S.focus, id); }
     else if (act === "relate") { relPickA.set(S.focus); relPickB.set(id); setTab("relate"); }
-    else if (act === "delrel") mutate((f) => M.removeRel(f, ri));
-    else if (act === "unlink") mutate((f) => M.removeFromRel(f, ri, a.dataset.who));
+    else if (act === "delrel") { mutate((f) => M.removeRel(f, ri)); toast("Deleted the relationship (⌘Z to undo)"); }
+    else if (act === "unlink") { mutate((f) => M.removeFromRel(f, ri, a.dataset.who)); toast(`Removed ${name(a.dataset.who)} from the relationship (⌘Z to undo)`); }
     else if (act === "add") { S.addMode = { mode: a.dataset.mode, ri }; renderAddForm(); }
     else if (act === "addloose") {
       const nid = mutate((f) => M.addPerson(f, { name: "New person" }), { reveal: [] });
@@ -2081,6 +2214,7 @@ function bindPersonPane(pane) {
       const before = snap();
       const err = M.renamePerson(S.family, id, nid);
       if (err) { $("#f-id-err").textContent = err; return; }
+      fieldChanging = false; // redraw now: the panel still names the old identifier
       S.history.push(before);
       S.future = [];
       for (const set of [S.hidden, S.extra]) if (set.delete(id)) set.add(nid);
@@ -2092,6 +2226,7 @@ function bindPersonPane(pane) {
       afterFamilyChange();
       saveDraft();
       refresh();
+      noteEdit();
     } else if (t.dataset.act === "current") {
       mutate((f) => { f.relationships[Number(t.dataset.ri)].current = t.checked; });
     } else if (t.dataset.act === "skipexp" || t.dataset.act === "skipvisit") {
@@ -2174,7 +2309,8 @@ function renderAddForm() {
     flash(target);
     toast(`Added ${name(target)}`);
   };
-  (form.nm).focus();
+  plainTyping(form);
+  form.nm.focus();
 }
 
 // ---------------------------------------------------------------------------
@@ -2562,7 +2698,7 @@ const VIEW_NAMES = { family: "Family", ancestors: "Ancestors", descendants: "Des
 
 /** "Family of Prince William, 2 degrees" */
 function configSummary(n) {
-  const c = M.resolveConfig(S.family, M.getConfig(S.family, n), { editable: S.editable });
+  const c = M.resolveConfig(S.family, M.getConfig(S.family, n), { editable: S.fullEdit });
   const fam = c.mode === "family";
   const view = { family: "Family", anc: "Ancestors", desc: "Descendants" }[c.mode];
   const deg = c.degree === Infinity ? (fam ? "everyone" : "all generations") : `${c.degree} ${fam ? "degree" : "generation"}${c.degree === 1 ? "" : "s"}`;
@@ -2699,12 +2835,17 @@ configsPane.addEventListener("change", (e) => {
 
 window.addEventListener("resize", () => {});
 (async function boot() {
-  // Editing: on by default, off on small screens (edits there are hard to get off the device).
+  // Editing: on by default. Small screens open view-only, with an Edit button if the host
+  // can save this person's edits (otherwise they're hard to get off the device).
   // ?edit=1 / ?edit=0 overrides.
   {
     const e = new URLSearchParams(location.search).get("edit");
-    S.editable = e === "1" ? true : e === "0" ? false : !window.matchMedia?.("(max-width: 820px)").matches;
+    const small = !!window.matchMedia?.("(max-width: 820px)").matches;
+    S.editable = S.fullEdit = e === "1" ? true : e === "0" ? false : !small;
+    S.canEdit = small && e === "1";
+    askEdit = small && e !== "0" && e !== "1";
     document.body.classList.toggle("readonly", !S.editable);
+    document.body.classList.toggle("full-edit", S.fullEdit);
   }
   // On a phone the side panel would take half the screen; start with it closed (☰ opens it).
   // panel=closed starts it closed on any screen (a viewing-only site, say); clicking someone opens it.
@@ -2758,11 +2899,6 @@ window.addEventListener("resize", () => {});
   S.initialView = { fileName: S.fileName, configName: S.configName, focus: S.focus, mode: S.mode, degree: S.degree, selected: S.selected,
     partnerCost: S.partnerCost, siblingCost: S.siblingCost, showDates: S.showDates, badges: S.badges, lineage: S.lineage, unnamed: S.unnamed, englishFirst: S.englishFirst, hiddenAnc: [...S.hiddenAnc], stopAt: [...S.stopAt] };
   if (S.tab === "relate" && relPickA.id && relPickB.id && S.path) render({ frame: "fit" });
-  if (S.editable && draft?.yaml) {
-    const ago = Math.round((Date.now() - draft.savedAt) / 60000);
-    showBanner(`<span>Unsaved edits to <b>${esc(draft.fileName)}</b> from ${ago < 1 ? "just now" : ago < 120 ? ago + " min ago" : Math.round(ago / 60) + " h ago"}.</span>`, [
-      ["Restore", () => { hideBanner(); if (loadText(draft.yaml, draft.fileName, { fromDraft: true }) && draft.base) setupSave(draft.fileName, draft.base); }, "primary"],
-      ["Discard", () => { hideBanner(); localStorageSafe.remove(DRAFT_KEY); }],
-    ]);
-  }
+  await saveReady; // phones can edit only if the host says so
+  if ((S.editable || S.canEdit) && draft?.yaml) askDraft(draft);
 })();
