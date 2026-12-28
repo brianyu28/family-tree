@@ -39,8 +39,6 @@
     </div>
 
     <div class="group actions">
-      <button id="undo-btn" title="Undo (⌘Z)" aria-label="Undo"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6.5h6.5a3.5 3.5 0 0 1 0 7H6"/><path d="M6 3.5l-3 3 3 3"/></svg></button>
-      <button id="redo-btn" title="Redo (⇧⌘Z)" aria-label="Redo"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6.5H6.5a3.5 3.5 0 0 0 0 7H10"/><path d="M10 3.5l3 3-3 3"/></svg></button>
       <details class="menu" id="menu">
         <summary title="Tidy layout, export, and view settings">Options <svg class="icon caret-down" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg></summary>
         <div class="menu-pop">
@@ -106,7 +104,8 @@
         <span id="unexported-text">Your changes are only saved on this device. Export them to keep them.</span>
         <button id="unexported-submit" class="primary" hidden>Submit changes</button>
         <button id="unexported-btn" class="primary">Export</button>
-        <button id="unexported-close" class="xbtn" title="Dismiss (the dot on Options still shows unexported changes)" aria-label="Dismiss">✕</button>
+        <button id="unexported-discard" title="Go back to the tree without your changes">Discard</button>
+        <button id="unexported-close" title="Hide this message and keep your changes (the dot on Options still shows them)">Hide</button>
       </div>
       <div id="empty" hidden>
         <p>Nobody to show.</p>
@@ -145,8 +144,8 @@
       </div>
       <div id="edit-bar" hidden>
         <button id="edit-btn" type="button">Edit</button>
-        <button id="edit-undo" type="button" title="Undo" aria-label="Undo"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6.5h6.5a3.5 3.5 0 0 1 0 7H6"/><path d="M6 3.5l-3 3 3 3"/></svg></button>
-        <button id="edit-redo" type="button" title="Redo" aria-label="Redo"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6.5H6.5a3.5 3.5 0 0 0 0 7H10"/><path d="M10 3.5l3 3-3 3"/></svg></button>
+        <button id="edit-undo" type="button" title="Undo (⌘Z)" aria-label="Undo"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6.5h6.5a3.5 3.5 0 0 1 0 7H6"/><path d="M6 3.5l-3 3 3 3"/></svg></button>
+        <button id="edit-redo" type="button" title="Redo (⇧⌘Z)" aria-label="Redo"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6.5H6.5a3.5 3.5 0 0 0 0 7H10"/><path d="M10 3.5l3 3-3 3"/></svg></button>
       </div>
       <div class="pane" id="pane-person"></div>
       <div class="pane" id="pane-relate" hidden>

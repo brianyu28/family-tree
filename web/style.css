@@ -71,7 +71,7 @@ button:hover:not(:disabled) { border-color: var(--muted); }
 button:disabled { opacity: 0.4; cursor: default; }
 /* Stroke icons (SVG) center exactly, unlike glyphs from fallback fonts */
 .icon { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-#undo-btn, #redo-btn, #side-btn { display: inline-flex; align-items: center; justify-content: center; height: calc(1.4em + 10px); padding: 0 8px; }
+#side-btn { display: inline-flex; align-items: center; justify-content: center; height: calc(1.4em + 10px); padding: 0 8px; }
 button.primary { background: var(--ink); color: var(--panel); border-color: var(--ink); }
 button.danger { color: var(--danger); }
 button.danger.armed { background: var(--danger); color: #fff; border-color: var(--danger); }
@@ -203,7 +203,7 @@ body.side-closed #side { display: none; }
 @media (max-width: 820px) {
   /* Phones: viewing first. Editing and file controls stay on larger screens
      (and the YAML tab); the legend and keyboard hints are hidden. */
-  #file-select, #open-btn, #new-btn, #undo-btn, #redo-btn, #export-btn,
+  #file-select, #open-btn, #new-btn, #export-btn,
   .search-wrap .hint, .menu-note kbd, #deg-unit { display: none; }
   .toolbar { gap: 6px 8px; padding: 6px 10px; }
   .search-wrap { flex: 1 1 0; max-width: none; min-width: 0; }
@@ -479,7 +479,7 @@ body:not(.side-closed) #peek { display: none; }
 }
 
 /* View-only mode: no editing controls */
-body.readonly #open-btn, body.readonly #new-btn, body.readonly #undo-btn, body.readonly #redo-btn,
+body.readonly #open-btn, body.readonly #new-btn,
 body.readonly #export-btn, body.readonly .tabs button[data-tab="yaml"], body.readonly #dropzone { display: none; }
 
 /* Changes that haven't been exported yet */
@@ -513,11 +513,14 @@ a.map-link { color: var(--accent); text-decoration: underline; text-underline-of
   }
 }
 
-body:not(.full-edit) .tabs button[data-tab="yaml"] { display: none; }
+body.no-yaml .tabs button[data-tab="yaml"] { display: none; }
 
-/* Phones: Edit / Done, undo and redo above the panel's contents */
+/* Edit / Done, undo and redo above the panel's contents */
 #edit-bar { display: flex; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--hair); flex: none; }
 #edit-btn { flex: 1; padding: 7px 12px; }
+#unexported { width: max-content; }
+#unexported button { white-space: nowrap; }
+#unexported-discard.armed { background: var(--danger); color: #fff; border-color: var(--danger); }
 #edit-undo, #edit-redo { display: inline-flex; align-items: center; justify-content: center; width: 44px; }
 #toast.show.has-undo { pointer-events: auto; display: flex; align-items: center; gap: 12px; padding: 4px 4px 4px 12px; }
 #toast button { border: 0; background: none; color: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 2px; padding: 8px 10px; }
@@ -527,7 +530,7 @@ body:not(.full-edit) .tabs button[data-tab="yaml"] { display: none; }
   #toast { bottom: 96px; z-index: 4; width: max-content; max-width: calc(100% - 20px); }
   body:not(.side-closed) #toast { bottom: 52px; }
   /* Messages take the full width, with their buttons on a row below the text */
-  #banner, #unexported { left: 10px; right: 10px; transform: none; translate: none; max-width: none; flex-wrap: wrap; justify-content: flex-end; }
+  #banner, #unexported { left: 10px; right: 10px; transform: none; translate: none; width: auto; max-width: none; flex-wrap: wrap; justify-content: flex-end; }
   #banner { z-index: 5; }
   #banner > span, #banner .submit-note, #unexported-text { flex: 1 1 100%; }
   #banner .submit-note input { width: 100%; }

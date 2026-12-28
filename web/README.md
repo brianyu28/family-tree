@@ -220,26 +220,31 @@ updates every reference), and to:
   start the view from them (**Set as origin**);
 - delete them.
 
-Every change can be undone (<kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd>). Edits are also
+**Edit** at the top of the panel turns editing on, and **Done** goes back to
+viewing. It works the same on computers and phones. Which one a file opens in
+depends on where it's from:
+
+- A file the site can save (see *Saving to the host* below) opens for viewing,
+  with an **Edit** button for people whose edits the site takes.
+- Any other file, such as your own, opens with editing on. On a phone it's
+  view-only, because edits made there are hard to get off the device.
+
+Add `edit=1` to the URL to open any file with editing on, or `edit=0` for no
+editing at all, e.g. for a read-only family site. Viewing hides the editing
+fields, add/delete buttons, YAML tab and file buttons. Phones hide the YAML
+tab and file buttons while editing too (`edit=1` shows the YAML tab).
+
+Every change can be undone: with **Undo** on the message it shows, the undo and
+redo buttons beside **Done**, or <kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd>. Edits are also
 saved in the browser, so a reload offers to restore them. But they stay on
-that device until exported. While there are changes that differ from what was
-loaded or last exported, a bar says so (with an **Export** button, and
-**✕** to dismiss it until another file is opened), and closing
+that device until submitted or exported. Until then a bar says so, with
+**Submit changes** (or **Export**), **Discard**, which goes back to the tree
+without your changes, and **Hide**, which hides the bar and keeps them. Closing
 or reloading the tab asks for confirmation. This compares the tree itself, so
 undoing back to the original clears it. Mobile browsers mostly skip the close
 prompt; the bar still shows.
 
-**On phones** (≤ 820px) the viewer opens view-only. If the host can save this
-person's edits (see *Saving to the host* below), the panel has an **Edit**
-button; **Done** goes back to viewing. While editing, undo and redo are beside
-it, and each change shows a message with **Undo**. Elsewhere phones stay
-view-only, because edits made there are hard to get off the device. The YAML
-tab and file buttons stay hidden.
-
-**View-only** hides the editing fields, add/delete buttons, YAML tab, file
-buttons and undo/redo. Add `edit=1` to the URL to edit on any phone, YAML tab
-included, or `edit=0` to make any screen view-only, e.g. for a read-only family
-site. **Options → Export YAML**
+**Options → Export YAML**
 downloads the file in the same layout as the examples, keeping any extra
 fields, ready for [`main.py`](../README.md#usage). While there are unsaved
 edits, **Options** shows a dot. The **YAML** tab shows the live source and lets
@@ -257,7 +262,7 @@ file being served:
 
 The viewer asks `GET <url>?file=family.yaml` whether this person may submit.
 An answer of `{"submit": true}` shows **Submit changes** in **Options** and on
-the unsaved-changes bar, beside Export. Submitting (with an optional note)
+the unsaved-changes bar, in place of Export (which stays in **Options**). Submitting (with an optional note)
 sends `POST <url>` with JSON `{"file", "base", "yaml", "note"}`, where `base`
 is the version the edits started from. The site answers:
 
