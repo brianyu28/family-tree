@@ -255,7 +255,7 @@ body.side-closed #side { display: none; }
 /* A background-coloured outline under each family's lines leaves a small gap
    where one family's line crosses another's, so crossings read as over/under. */
 .halo { fill: none; stroke: var(--stage); stroke-width: 7; stroke-linejoin: round; }
-.halo, .link { pointer-events: none; }
+.halo, path.link { pointer-events: none; } /* not button.link */
 .hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
 .fam:hover .link:not(.on-path):not(.lineage) { stroke: var(--ink); stroke-width: 2.5; }
 .link.lineage { stroke: var(--select); stroke-width: 3; }
