@@ -1568,7 +1568,8 @@ function syncUrl() {
     if (S.fileParam) p.set("file", S.fileParam);
     if (S.configName != null && S.configName !== S.family.defaultConfig) p.set("config", S.configName);
     p.set("focus", S.focus ?? ""); // empty = focus cleared
-    if (S.mode !== "family") p.set("mode", S.mode);
+    // "family" only needs saying when the config opens on something else
+    if (S.mode !== "family" || resolvedConfig().mode !== "family") p.set("mode", S.mode);
     if (S.focus) p.set("deg", S.degree === Infinity ? "all" : String(S.degree));
     if (S.selected && S.selected !== S.focus) p.set("sel", S.selected);
     else if (S.focus && !S.selected && !S.selRel) p.set("sel", ""); // empty = nobody selected
@@ -2917,7 +2918,7 @@ window.addEventListener("resize", () => {});
   syncViewControls();
   const deg = params.get("deg");
   if (deg) S.degree = deg === "all" ? Infinity : Math.max(1, Number(deg) || 1);
-  if (["anc", "desc"].includes(params.get("mode"))) S.mode = params.get("mode");
+  if (["family", "anc", "desc"].includes(params.get("mode"))) S.mode = params.get("mode");
   if (params.get("focus") === "") { S.focus = null; refresh({ frame: "fit" }); }
   else if (has(params.get("focus"))) setFocus(params.get("focus"), { frame: "auto" });
   else refresh({ frame: "auto" });
