@@ -5,6 +5,7 @@ import * as M from "./model.js";
 import { describe, sentence, bloodRelations } from "./kinship.js";
 import { computeLayout, DIM } from "./layout.js";
 import { DATE_FORMATS, DATE_HINT, MONTH_NAMES, calendarDay, formatDate, parseDate, upcomingDates } from "./dates.js";
+import { timeline, overlap, ticks } from "./timeline.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -47,6 +48,7 @@ const S = {
   relHighlight: "ancestors", // Relationship tab: "ancestors" or "path"
   selRel: null, // selected partnership (the relationship object itself; survives index shifts)
   tab: "person",
+  picture: "tree", // what the stage draws the people shown as: "tree" or "timeline"
   datesOf: "shown", // Dates tab: "shown" (people in the current view) or "all"
   visible: new Set(),
   layout: null,
@@ -602,6 +604,8 @@ function render({ frame = null, tidy = false } = {}) {
   }
   S.prevPos = new Map(L.nodes.map((n) => [n.id, { x: n.x, y: n.y }]));
   if (frame) frameView(frame, pos);
+  drawTimeline = () => renderTimeline({ anc, desc, pathIds, hasPath });
+  drawTimeline();
 }
 
 function frameView(mode, pos) {
@@ -627,6 +631,7 @@ function frameView(mode, pos) {
 function centerOn(id) {
   const p = S.layout?.nodes.find((n) => n.id === id);
   if (p) frameView(id, new Map([[id, p]]));
+  if (S.picture === "timeline") scrollToRow(id);
 }
 
 // Zoom bar: the slider is logarithmic so each step feels the same at any zoom.
@@ -648,6 +653,136 @@ function flash(id) {
   requestAnimationFrame(() => n.classed("flash", true));
   setTimeout(() => n.classed("flash", false), 2600);
 }
+
+// ---------------------------------------------------------------------------
+// Timeline: the same people as the tree, one bar per life (the rules for what's
+// known and what's guessed are in timeline.js)
+
+const tlScroll = $("#timeline");
+const tlSvg = d3.select("#tl-svg"), tlHead = d3.select("#tl-head");
+const tlView = tlSvg.append("g"); // everything, so the PNG export can copy it
+// Below `stack` px wide, names go above their bars; below `wide`, the key goes on its own line
+const TL = { row: 24, axis: 28, bar: 8, pad: 14, stack: 560, wide: 900 };
+let drawTimeline = () => {}; // set by render(): redraws with its highlights
+let tlRows = [];
+
+function renderTimeline({ anc, desc, pathIds, hasPath }) {
+  if (S.picture !== "timeline") return;
+  const today = calendarDay(new Date());
+  const { lives, undated } = timeline(S.family, S.visible, today);
+  tlRows = lives;
+  const width = tlScroll.clientWidth;
+  if (!width) return;
+  const stacked = width < TL.stack;
+  TL.row = stacked ? 38 : 24;
+  $("#stage").classList.toggle("tl-narrow", width < TL.wide);
+  const height = TL.axis + lives.length * TL.row;
+  const labelW = stacked ? 8 : Math.round(Math.min(230, width * 0.24));
+  const now = today.year + today.month / 12;
+  const first = Math.floor((d3.min(lives, (l) => l.born) ?? today.year - 100) / 10) * 10;
+  const last = Math.max(first + 10, Math.min(now, d3.max(lives, (l) => l.end) ?? now));
+  const x = d3.scaleLinear([first, last], [labelW + 8, width - TL.pad]);
+  const years = ticks(first, last, (width - labelW) / 60);
+
+  tlSvg.attr("width", width).attr("height", height);
+  tlHead.attr("width", width).attr("height", TL.axis);
+  const axis = (g) => g.selectAll("text.tl-year").data(years).join("text").attr("class", "tl-year")
+    .attr("x", (y) => Math.min(x(y), width - 16)).attr("y", 18).text(String);
+  axis(tlHead);
+  axis(tlView);
+
+  const sel = lives.find((l) => l.id === S.selected);
+  // Highlighting everyone would say nothing (all of someone's ancestors, say)
+  const related = (l) => anc.has(l.id) || desc.has(l.id);
+  const marked = hasPath ? (l) => pathIds.has(l.id) : lives.every((l) => l === sel || related(l)) ? () => false : related;
+  $("#tl-key-lineage").hidden = hasPath || !lives.some(marked);
+  $("#tl-key-band").hidden = !sel;
+  tlView.selectAll("rect.tl-band").data(sel ? [sel] : []).join((enter) => enter.insert("rect", ":first-child")).attr("class", "tl-band")
+    .attr("x", (l) => x(l.born)).attr("width", (l) => Math.max(2, x(l.end) - x(l.born))).attr("y", TL.axis).attr("height", height - TL.axis);
+  tlView.selectAll("line.tl-grid").data(years).join((enter) => enter.insert("line", "g.tl-row")).attr("class", "tl-grid")
+    .attr("x1", x).attr("x2", x).attr("y1", TL.axis).attr("y2", height);
+
+  const rows = tlView.selectAll("g.tl-row").data(lives, (l) => l.id).join((enter) => {
+    const g = enter.append("g").attr("class", "tl-row").attr("tabindex", 0).attr("role", "button");
+    g.append("rect").attr("class", "hit");
+    g.append("text").attr("class", "tl-name").attr("x", 12).attr("dy", "0.35em");
+    g.append("line").attr("class", "tl-guess");
+    g.append("rect").attr("class", "tl-bar").attr("rx", 3);
+    g.append("circle").attr("class", "tl-born").attr("r", 4.5);
+    g.append("g").attr("class", "tl-marriages");
+    g.append("circle").attr("class", "tl-died").attr("r", 4.5);
+    g.append("title");
+    g.on("click", (e, l) => onNodeClick(e, l.id))
+      .on("dblclick", (e, l) => { e.preventDefault(); setFocus(l.id); })
+      .on("keydown", (e, l) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onNodeClick(e, l.id); } });
+    return g;
+  }).order();
+  rows.attr("transform", (l, i) => `translate(0,${TL.axis + i * TL.row})`)
+    .classed("focus", (l) => l.id === S.focus)
+    .classed("selected", (l) => l.id === S.selected)
+    .classed("lineage", marked)
+    .classed("dim", (l) => (hasPath ? !pathIds.has(l.id) : !!sel && !overlap(sel, l) && !related(l)));
+  const mid = stacked ? 27 : TL.row / 2; // of the bar
+  rows.select("rect.hit").attr("width", width).attr("height", TL.row);
+  rows.select(".tl-name").attr("y", stacked ? 12 : mid).text((l) => truncate(name(l.id), 13, stacked ? width - 24 : labelW - 16, l.id === S.selected ? 650 : 400));
+  rows.select(".tl-bar").attr("x", (l) => x(l.born)).attr("width", (l) => Math.max(1, x(l.known) - x(l.born))).attr("y", mid - TL.bar / 2).attr("height", TL.bar);
+  rows.select(".tl-guess").attr("x1", (l) => x(l.known)).attr("x2", (l) => x(l.end)).attr("y1", mid).attr("y2", mid)
+    .attr("display", (l) => (l.end > l.known ? null : "none"));
+  rows.select(".tl-born").attr("cx", (l) => x(l.born)).attr("cy", mid).classed("approx", (l) => l.bornApprox);
+  rows.select(".tl-died").attr("cx", (l) => x(l.end)).attr("cy", mid).classed("approx", (l) => l.diedApprox)
+    .attr("display", (l) => (l.status === "died" ? null : "none"));
+  rows.select(".tl-marriages").selectAll("path").data((l) => l.marriages).join("path").attr("class", "tl-married")
+    .attr("d", "M0,-5.5L5.5,0L0,5.5L-5.5,0Z").attr("transform", (m) => `translate(${x(m.at)},${mid})`);
+  rows.attr("aria-label", lifeText).select("title").text((l) => lifeText(l) + "\n(double-click to focus)");
+
+  const n = undated.length;
+  $("#tl-missing").hidden = !n;
+  $("#tl-missing").textContent = `${n} without a birth year`;
+  const note = $("#tl-undated"), open = $("details", note)?.open;
+  note.innerHTML = n ? `<details${open ? " open" : ""}><summary>${n} ${n === 1 ? "person" : "people"} shown on the tree ${n === 1 ? "has" : "have"} no birth year</summary><p>${undated.map(nameLink).join(", ")}</p></details>` : "";
+}
+
+/** "Queen Elizabeth II · born 21 Apr 1926 · married Prince Philip, 20 Nov 1947 · died 8 Sep 2022" */
+function lifeText(l) {
+  const p = S.family.people.get(l.id);
+  const weddings = l.marriages.map(({ rel }) => {
+    const r = S.family.relationships[rel];
+    const to = r.partners.filter((id) => id !== l.id).map(name).join(" & ");
+    return `married ${to ? to + ", " : ""}${formatDate(r.extra.married)}`;
+  });
+  const end = p.died ? `died ${formatDate(p.died)}` : l.status === "living" ? "" : "death date unknown";
+  return [name(l.id), `born ${formatDate(p.born)}`, ...weddings, end].filter(Boolean).join(" · ");
+}
+
+function scrollToRow(id) {
+  const i = tlRows.findIndex((l) => l.id === id);
+  if (i < 0) return;
+  const top = TL.axis + i * TL.row;
+  if (top > tlScroll.scrollTop + TL.axis && top + TL.row < tlScroll.scrollTop + tlScroll.clientHeight - 100) return; // in sight, clear of the summary line
+  tlScroll.scrollTo({ top: top - tlScroll.clientHeight / 2, behavior: motion ? "smooth" : "auto" });
+}
+
+function setPicture(picture) {
+  S.picture = picture;
+  document.body.classList.toggle("show-timeline", picture === "timeline");
+  for (const b of $$("#picture button")) b.setAttribute("aria-checked", String(b.dataset.picture === picture));
+  drawTimeline();
+  renderToolbar();
+  if (S.selected) centerOn(S.selected);
+}
+$("#picture").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-picture]");
+  if (b) setPicture(b.dataset.picture);
+});
+$("#tl-missing").onclick = () => {
+  $("#tl-undated details").open = true;
+  tlScroll.scrollTo({ top: tlSvg.node().getBoundingClientRect().height - TL.axis, behavior: motion ? "smooth" : "auto" });
+};
+$("#tl-undated").addEventListener("click", (e) => {
+  const go = e.target.closest("[data-go]");
+  if (go) { e.preventDefault(); select(go.dataset.go); }
+});
+new ResizeObserver(() => drawTimeline()).observe(tlScroll);
 
 // ---------------------------------------------------------------------------
 // Actions
@@ -1293,14 +1428,14 @@ const PNG_STYLE_PROPS = [
   "letter-spacing", "text-anchor", "dominant-baseline",
 ];
 // Classes that show the focus and current selection (path, lineage, ring), left out of the PNG.
-const PNG_SELECTION_CLASSES = ["focus", "has-path", "on-path", "lineage", "selected", "flash"];
+const PNG_SELECTION_CLASSES = ["focus", "has-path", "on-path", "lineage", "selected", "flash", "dim"];
 const PNG_MAX_PIXELS = 16e6, PNG_MAX_SIDE = 16000, PNG_SCALE = 2, PNG_PAD = 24;
 
 // Render the whole tree as currently shown (every visible person, not just the
 // part in view) to a PNG.
 async function exportPng() {
-  const src = view.node();
-  if (!S.layout?.nodes.length) { toast("Nothing to export"); return; }
+  const src = (S.picture === "timeline" ? tlView : view).node();
+  if (!S.layout?.nodes.length || (S.picture === "timeline" && !tlRows.length)) { toast("Nothing to export"); return; }
   const clone = src.cloneNode(true);
   clone.removeAttribute("transform");
   const srcEls = [src, ...src.querySelectorAll("*")];
@@ -1331,7 +1466,7 @@ async function exportPng() {
   const x = bb.x - PNG_PAD, y = bb.y - PNG_PAD, w = bb.width + PNG_PAD * 2, h = bb.height + PNG_PAD * 2;
   // Drop click targets, tooltips and badges: they're only useful on the web.
   srcEls.forEach((el, i) => {
-    if (el.classList?.contains("hit") || el.classList?.contains("badge") || el.tagName === "title") cloneEls[i].remove();
+    if (el.classList?.contains("hit") || el.classList?.contains("badge") || el.classList?.contains("tl-band") || el.tagName === "title") cloneEls[i].remove();
   });
 
   const bg = getComputedStyle($("#stage")).backgroundColor;
@@ -1574,6 +1709,7 @@ function syncUrl() {
     if (S.selected && S.selected !== S.focus) p.set("sel", S.selected);
     else if (S.focus && !S.selected && !S.selRel) p.set("sel", ""); // empty = nobody selected
     if (S.selRel && S.family.relationships.includes(S.selRel)) p.set("rel", String(S.family.relationships.indexOf(S.selRel)));
+    if (S.picture !== "tree") p.set("show", S.picture);
     if (S.tab !== "person") p.set("tab", S.tab);
     if (S.tab === "dates" && S.datesOf !== "shown") p.set("dates", S.datesOf);
     const editParam = new URLSearchParams(location.search).get("edit");
@@ -1607,7 +1743,7 @@ function renderToolbar() {
   $("#focus-chip").textContent = S.focus ? name(S.focus) : "everyone shown";
   $(".focus-wrap").classList.toggle("none", !S.focus);
   $("#opt-english").closest("label").hidden = !M.englishFirstApplies(S.family);
-  $("#tidy-btn").disabled = !!S.layout?.tidy;
+  $("#tidy-btn").disabled = !!S.layout?.tidy || S.picture !== "tree";
   $("#export-note").textContent = S.dirty ? "unsaved edits" : "";
   $("#menu").classList.toggle("dirty", S.dirty);
   document.title = `${S.dirty ? "• " : ""}${fileTitles.has(S.fileName) ? fileTitle() : `${S.fileName} — Family Tree`}`;
@@ -1733,6 +1869,8 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
   else if (e.key === "Escape") { S.path = null; S.ancestry = null; S.selected = null; S.selRel = null; refresh(); }
   else if (e.key === "f" && S.selected) setFocus(S.selected);
+  else if (e.key === "l") setPicture(S.picture === "tree" ? "timeline" : "tree");
+  else if (S.picture === "timeline" && /^[0t+=_-]$/.test(e.key)) return; // these arrange the tree
   else if (e.key === "0") frameView("fit");
   else if (e.key === "t") tidyLayout();
   else if (e.key === "c" && S.selected) centerOn(S.selected);
@@ -2940,6 +3078,7 @@ window.addEventListener("resize", () => {});
   S.booting = false;
   setTab(S.tab);
   refresh({ tidy: true });
+  if (params.get("show") === "timeline") setPicture("timeline");
   S.initialView = { fileName: S.fileName, configName: S.configName, focus: S.focus, mode: S.mode, degree: S.degree, selected: S.selected,
     partnerCost: S.partnerCost, siblingCost: S.siblingCost, showDates: S.showDates, badges: S.badges, lineage: S.lineage, unnamed: S.unnamed, englishFirst: S.englishFirst, hiddenAnc: [...S.hiddenAnc], stopAt: [...S.stopAt] };
   if (S.tab === "relate" && relPickA.id && relPickB.id && S.path) render({ frame: "fit" });

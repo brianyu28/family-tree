@@ -539,3 +539,44 @@ body.no-yaml .tabs button[data-tab="yaml"] { display: none; }
 @media (pointer: coarse) {
   .xbtn { min-width: 40px; min-height: 36px; }
 }
+
+/* Tree | Timeline, over the top left of the stage */
+#picture { position: absolute; left: 12px; top: 10px; z-index: 2; background: var(--panel); box-shadow: 0 2px 10px rgb(0 0 0 / 0.06); }
+#timeline, .tl-key, body:not(.show-timeline) #tl-missing { display: none; }
+#tl-missing { position: absolute; left: 146px; top: 14px; font-size: 12px; }
+body.show-timeline #svg { visibility: hidden; } /* still laid out, ready to switch back */
+body.show-timeline .legend, body.show-timeline .zoombar { display: none; }
+body.show-timeline #timeline { display: block; position: absolute; inset: 48px 0 0; overflow: hidden auto; overscroll-behavior: contain; }
+body.show-timeline .tl-key { display: flex; gap: 14px; position: absolute; right: 14px; top: 15px; font-size: 12px; }
+.tl-key span { display: inline-flex; align-items: center; gap: 5px; }
+.tl-sticky { position: sticky; top: 0; height: 0; z-index: 1; }
+#tl-head { display: block; background: var(--stage); border-bottom: 1px solid var(--hair); }
+#tl-svg { display: block; user-select: none; }
+.tl-year { fill: var(--muted); font: 12px var(--font); text-anchor: middle; font-variant-numeric: tabular-nums; }
+.tl-grid { stroke: var(--hair); stroke-width: 1; }
+.tl-band { fill: var(--select-soft); }
+.tl-row { cursor: pointer; outline: none; }
+.tl-row .hit { pointer-events: all; stroke: none; }
+.tl-row:hover .hit { fill: var(--ink); fill-opacity: 0.05; }
+.tl-row:focus-visible .hit { stroke: var(--accent); stroke-width: 2; }
+.tl-name { fill: var(--ink); font: 13px var(--font); }
+.tl-bar { fill: var(--accent); }
+.tl-guess { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 3 4; }
+.tl-born { fill: var(--stage); stroke: var(--accent); stroke-width: 2; }
+.tl-died { fill: var(--accent); stroke: var(--accent); stroke-width: 2; }
+.tl-born.approx, .tl-died.approx { stroke-dasharray: 2 2; }
+.tl-died.approx { fill-opacity: 0.35; }
+.tl-married { fill: var(--ink); stroke: var(--stage); stroke-width: 1; }
+.tl-row.lineage .tl-bar, .tl-row.selected .tl-bar { fill: var(--select); }
+.tl-row:is(.lineage, .selected) :is(.tl-born, .tl-guess) { stroke: var(--select); }
+.tl-row:is(.lineage, .selected) .tl-died { stroke: var(--select); fill: var(--select); }
+.tl-row.focus .tl-name { fill: var(--accent); font-weight: 600; }
+.tl-row.selected .tl-name { fill: var(--select); font-weight: 650; }
+.tl-row.dim { opacity: 0.4; }
+#tl-undated { padding: 12px 12px 64px; font-size: 13px; color: var(--muted); }
+#tl-undated summary { cursor: pointer; }
+#tl-undated p { margin: 6px 0 0; max-width: 80ch; }
+.tl-sw-lineage { fill: var(--select); }
+.tl-sw-band { fill: var(--select-soft); stroke: var(--hair); }
+body.show-timeline .tl-narrow #timeline { top: 68px; }
+body.show-timeline .tl-narrow .tl-key { left: 12px; right: 12px; top: 45px; gap: 4px 10px; font-size: 11px; }

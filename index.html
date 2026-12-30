@@ -99,6 +99,23 @@
   <main>
     <section id="stage">
       <svg id="svg" role="img" aria-label="Family tree diagram"></svg>
+      <div id="timeline">
+        <div class="tl-sticky"><svg id="tl-head" aria-hidden="true"></svg></div>
+        <svg id="tl-svg" role="group" aria-label="Timeline of the people shown, oldest first"></svg>
+        <div id="tl-undated"></div>
+      </div>
+      <div class="seg" id="picture" role="radiogroup" aria-label="Show these people as">
+        <button role="radio" data-picture="tree" aria-checked="true" title="Show these people as a tree">Tree</button><button role="radio" data-picture="timeline" aria-checked="false" title="Show these people’s lives on a timeline">Timeline</button>
+      </div>
+      <button id="tl-missing" class="link" title="List the people who can’t be placed on the timeline" hidden></button>
+      <div class="tl-key" aria-hidden="true">
+        <span><svg width="11" height="11"><circle class="tl-born" cx="5.5" cy="5.5" r="4.5" /></svg> born</span>
+        <span><svg width="12" height="12"><path class="tl-married" d="M6,.5L11.5,6L6,11.5L.5,6Z" /></svg> married</span>
+        <span><svg width="11" height="11"><circle class="tl-died" cx="5.5" cy="5.5" r="4.5" /></svg> died</span>
+        <span><svg width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" class="tl-guess" /></svg> guess</span>
+        <span id="tl-key-lineage"><svg width="20" height="8"><rect class="tl-sw-lineage" width="20" height="8" rx="3" /></svg> lineage</span>
+        <span id="tl-key-band"><svg width="14" height="14"><rect class="tl-sw-band" x=".5" y=".5" width="13" height="13" /></svg> lifetime</span>
+      </div>
       <div id="banner" hidden></div>
       <div id="unexported" hidden>
         <span id="unexported-text">Your changes are only saved on this device. Export them to keep them.</span>

@@ -282,6 +282,25 @@ people with no dates at all.
 These rules are constants at the top of [`js/dates.js`](js/dates.js). To
 support another date format, add a line to `DATE_FORMATS` there.
 
+## Timeline
+
+The **Tree | Timeline** switch at the top left (or <kbd>l</kbd>) draws the
+people shown as bars on a timeline instead, oldest first. Degrees, hidden
+people and everything else that decides who's in view work the same on both.
+Click a bar to select that person: their lifetime is shaded, and anyone who
+wasn't alive during it is dimmed, apart from their own ancestors and
+descendants. Double-click to focus on them.
+
+- A solid bar is what's known: up to someone's death, or else until they were
+  last known to be alive (a marriage, or the birth of a child).
+- A dotted line is a guess, to about 75 years old, or to the limit given by a
+  `died` like `before 1930`. A dotted circle marks an uncertain year.
+- Who's living is decided as for [Dates](#dates).
+- People with no birth year can't be placed. They're counted at the top and
+  listed at the bottom.
+
+The rules are in [`js/timeline.js`](js/timeline.js).
+
 ## Editing
 
 Select a person to edit their name, secondary name, identifier (renaming
@@ -365,6 +384,7 @@ selection or lineage highlighting, or the badges for showing and hiding relative
 | <kbd>f</kbd> | Focus the selected person |
 | <kbd>c</kbd> / <kbd>0</kbd> | Centre on selection / fit everything |
 | <kbd>t</kbd> | Tidy layout |
+| <kbd>l</kbd> | Switch between tree and timeline |
 | <kbd>+</kbd> / <kbd>−</kbd> | Zoom in / out |
 | <kbd>Esc</kbd> | Clear selection and highlights |
 | <kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd> | Undo / redo |
@@ -376,9 +396,9 @@ bookmark a view, e.g.
 `/?file=royal-extended.yaml&focus=William&deg=2&sel=Harry`. Parameters:
 `file` (a file in `examples/`), `config` (one of the file's `configs`;
 left out for the default view), `focus` (empty when cleared), `mode`
-(`anc` or `desc`), `deg` (`1`–`6` or `all`), `sel` (empty for nobody
+(`family`, `anc` or `desc`), `deg` (`1`–`6` or `all`), `sel` (empty for nobody
 selected; otherwise the focus person is selected), `rel` (a selected
-partnership, by its position in `relationships`), `tab` (`relate`,
+partnership, by its position in `relationships`), `show=timeline`, `tab` (`relate`,
 `outline`, `dates`, `views`, `yaml`), `dates=all` (the Dates tab lists
 everyone), `partner` / `sibling` (steps, when they differ from the view), `edit` (`1`/`0`, see Editing), `a`/`b` for the Relationship tab, and `panel=closed`
 to start with the side panel closed (clicking someone opens it).
