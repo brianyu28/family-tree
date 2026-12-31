@@ -1265,8 +1265,12 @@ async function discoverExamples() {
   sel.innerHTML = `<option value="" disabled>Examples</option>` + files.map((f) => `<option value="${esc(f)}">${esc(fileTitles.get(f) ?? f)}</option>`).join("");
   // Nothing to choose between with a single file (e.g. a hosted family site): hide the menu.
   sel.hidden = files.length < 2;
+  onlyFile = files.length === 1 ? files[0] : null;
   return files;
 }
+
+/** The file, when the host has just one: links needn't name it (see syncUrl). */
+let onlyFile = null;
 
 /** Display titles from examples/index.json, by file name. */
 const fileTitles = new Map();
@@ -1700,7 +1704,7 @@ function syncUrl() {
   clearTimeout(urlTimer);
   urlTimer = setTimeout(() => {
     const p = new URLSearchParams();
-    if (S.fileParam) p.set("file", S.fileParam);
+    if (S.fileParam && S.fileParam !== onlyFile) p.set("file", S.fileParam);
     if (S.configName != null && S.configName !== S.family.defaultConfig) p.set("config", S.configName);
     p.set("focus", S.focus ?? ""); // empty = focus cleared
     // "family" only needs saying when the config opens on something else

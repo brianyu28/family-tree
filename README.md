@@ -28,7 +28,7 @@ for the dropdown, the page title and the overview panel instead of the file
 name: `[{"file": "family.yaml", "title": "Our Family Tree"}]`. With only one file listed, the file menu is hidden. Without it, the viewer reads the directory
 listing that `serve.py` provides, and falls back to `example.yaml`. Link to a
 starting view with the URL parameters under [Links](#links), e.g.
-`/?file=family.yaml&focus=Someone&panel=closed`.
+`/?focus=Someone&panel=closed` (with several files, add `file=family.yaml`).
 
 ## Viewing
 
@@ -394,7 +394,7 @@ selection or lineage highlighting, or the badges for showing and hiding relative
 The address bar tracks the current view, so you can copy it to share or
 bookmark a view, e.g.
 `/?file=royal-extended.yaml&focus=William&deg=2&sel=Harry`. Parameters:
-`file` (a file in `examples/`), `config` (one of the file's `configs`;
+`file` (a file in `examples/`; left out when there is only one), `config` (one of the file's `configs`;
 left out for the default view), `focus` (empty when cleared), `mode`
 (`family`, `anc` or `desc`), `deg` (`1`–`6` or `all`), `sel` (empty for nobody
 selected; otherwise the focus person is selected), `rel` (a selected
